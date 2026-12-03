@@ -1,0 +1,277 @@
+"""漫画 / 动漫 / 轻小说「名称+作者全网风评扫雷」模式单元测试。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, TypeVar
+
+from pydantic import BaseModel
+
+from minesweeper.config import load_settings
+from minesweeper.engine.orchestrator import MinesweeperOrchestrator
+from minesweeper.llm.client import BaseLLMClient
+from minesweeper.models import (
+    AuthorReputationSummary,
+    MediaFormatVerdict,
+    NovelSummaryDossier,
+    ProtagonistDossier,
+    WebAuditResult,
+    WebEvidenceItem,
+    WebSearchSnippet,
+)
+from minesweeper.track2_web.decoder import community_priority_score, detect_community_name
+from minesweeper.track2_web.queries import (
+    build_fallback_deep_queries,
+    build_web_search_queries,
+)
+from minesweeper.track2_web.search_backend import BaseSearchBackend
+from minesweeper.track2_web.searcher import Track2WebAuditor, _rank_snippets
+
+T = TypeVar("T", bound=BaseModel)
+
+
+def test_manga_and_anime_query_matrices_include_author_disambiguation() -> None:
+    manga_qs = build_web_search_queries(
+        work_title="怪怪守护神",
+        author_name="滨田义一",
+        media_type="manga",
+        aliases="つぐもも, 继百",
+        focus_hint="后期画师场外",
+        deep_mode=True,
+    )
+    manga_text = [q.query for q in manga_qs]
+    assert "怪怪守护神 漫画 避雷" in manga_text
+    assert "怪怪守护神 漫画 NTR" in manga_text
+    assert "怪怪守护神 滨田义一 漫画" in manga_text
+    assert "怪怪守护神 滨田义一 避雷" in manga_text
+    assert "滨田义一 推特 Fanbox" in manga_text
+    assert "つぐもも 避雷" in manga_text
+    assert "怪怪守护神 后期画师场外" in manga_text
+
+    anime_qs = build_web_search_queries(
+        work_title="租借女友",
+        author_name="宫岛礼吏",
+        media_type="anime",
+        deep_mode=True,
+    )
+    anime_text = [q.query for q in anime_qs]
+    assert "租借女友 动漫 避雷" in anime_text
+    assert "租借女友 动画 原作 区别" in anime_text
+    assert "租借女友 宫岛礼吏 动画" in anime_text
+    assert "租借女友 Bangumi 雷" in anime_text
+
+    fallback_qs = build_fallback_deep_queries("冷门佳作", author_name="某作者", media_type="manga")
+    assert any("漫画 评价" in q.query for q in fallback_qs)
+    assert any("冷门佳作 某作者 评价" in q.query for q in fallback_qs)
+
+
+def test_community_priority_ranking_puts_acgn_forums_first() -> None:
+    assert detect_community_name("https://bbs.saraba1st.com/2b/thread-1.html") == "S1论坛"
+    assert community_priority_score("https://tieba.baidu.com/p/123") > community_priority_score(
+        "https://random-seo-farm.example.com/post"
+    )
+
+    snippets = [
+        WebSearchSnippet(
+            query="q",
+            dimension="d",
+            title="杂谈聚合",
+            url="https://random-seo-farm.example.com/1",
+            snippet="随便聊聊",
+        ),
+        WebSearchSnippet(
+            query="q",
+            dimension="d",
+            title="【排雷】某漫画 某作者 后期 NTR 避雷",
+            url="https://tieba.baidu.com/p/999999",
+            snippet="实锤后期破防避雷贴吧讨论",
+        ),
+    ]
+    ranked = _rank_snippets(snippets, work_title="某漫画", author_name="某作者")
+    assert ranked[0].url == "https://tieba.baidu.com/p/999999"
+
+
+class _FakeSearchBackend(BaseSearchBackend):
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def search_one(self, spec: Any, max_results: int = 6) -> list[WebSearchSnippet]:
+        self.calls.append(spec.query)
+        # 首轮故意只返回 2 条，验证双轮深搜自动触发二轮补搜
+        if "二轮补搜" in spec.dimension:
+            return [
+                WebSearchSnippet(
+                    query=spec.query,
+                    dimension=spec.dimension,
+                    title="Bangumi 评价：后期漫画炎上",
+                    url="https://bgm.tv/subject/12345",
+                    snippet="动画前期挺甜但漫画后期被喷烂尾",
+                )
+            ]
+        return [
+            WebSearchSnippet(
+                query=spec.query,
+                dimension=spec.dimension,
+                title="贴吧排雷帖",
+                url="https://tieba.baidu.com/p/88888",
+                snippet="测试漫画 贴吧实锤避雷",
+            )
+        ]
+
+
+class _FakeLLMClient(BaseLLMClient):
+    def __init__(self, settings: Any) -> None:
+        super().__init__(settings)
+        self.calls = 0
+
+    def test_connection(self) -> str:
+        return "OK"
+
+    def complete_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        model_override: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 2048,
+    ) -> str:
+        return "OK"
+
+    def complete_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[T],
+        model_override: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 4096,
+    ) -> T:
+        self.calls += 1
+        if response_model is WebAuditResult:
+            return WebAuditResult(
+                work_title="测试漫画作品",
+                author_name="测试漫画家",
+                media_matrix=[
+                    MediaFormatVerdict(
+                        media_format="动画版",
+                        status="SAFE",
+                        spoiler_free_note="动画仅做到前期，暂未涉及后期雷区。",
+                    ),
+                    MediaFormatVerdict(
+                        media_format="漫画版",
+                        status="KILL",
+                        spoiler_free_note="漫画后期触发核心避雷红线。",
+                    ),
+                ],
+                author_reputation=AuthorReputationSummary(
+                    author_name="测试漫画家",
+                    risk_level="CLEAN",
+                    spoiler_free_note="暂未发现场外背刺。",
+                ),
+                findings=[
+                    WebEvidenceItem(
+                        rule_id="S01_NTR_CHEATING",
+                        severity="S",
+                        media_scope="manga",
+                        spoiler_free_tag="NTR / 出轨 / 夫前目犯",
+                        decoded_summary="漫画后期爆发核心女主出轨越界剧情。",
+                        verification_status="verified",
+                        source_urls=["https://tieba.baidu.com/p/88888", "https://fake-hallucinated.example/404"],
+                    )
+                ],
+            )  # type: ignore[return-value]
+        return NovelSummaryDossier(
+            is_partial_scan=False,
+            ending_type="BE/分手/烂尾",
+            final_partner_summary="漫画后期感情线崩坏。",
+            overall_romance_verdict="贴吧与 Bangumi 均反馈后期踩雷。",
+            protagonist=ProtagonistDossier(name="男主测试"),
+            heroines=[],
+        )  # type: ignore[return-value]
+
+
+def test_track2_deep_second_pass_and_source_filtering() -> None:
+    settings = load_settings()
+    backend = _FakeSearchBackend()
+    llm = _FakeLLMClient(settings)
+    auditor = Track2WebAuditor(settings, llm, search_backend=backend)
+
+    res = auditor.audit_work(
+        work_title="测试漫画作品",
+        author_name="测试漫画家",
+        media_type="manga",
+        deep_mode=True,
+    )
+    # 确认触发了第二轮宽口径补搜
+    assert any("评价" in q for q in backend.calls)
+    # 确认幻觉 URL 被过滤，仅保留真实检索到的 URL
+    assert res.findings[0].source_urls == ["https://tieba.baidu.com/p/88888"]
+    # 确认保留了参考来源列表
+    urls = {s["url"] for s in res.web_sources}
+    assert "https://tieba.baidu.com/p/88888" in urls
+    assert "https://bgm.tv/subject/12345" in urls
+
+
+def test_orchestrator_pure_web_mode_cache_isolation_by_media_and_author(tmp_path: Path) -> None:
+    base = load_settings()
+    settings = base.model_copy(
+        update={
+            "db_path": tmp_path / "test_web.db",
+            "reports_dir": tmp_path / "reports",
+        }
+    )
+    llm = _FakeLLMClient(settings)
+    orch = MinesweeperOrchestrator(settings, llm=llm)
+
+    # 替换 Track2 默认搜索后端避免测试依赖公网
+    import minesweeper.engine.orchestrator as orch_mod
+
+    orig_cls = orch_mod.Track2WebAuditor
+
+    class _PatchedAuditor(orig_cls):  # type: ignore[valid-type, misc]
+        def __init__(self, s: Any, c: Any) -> None:
+            super().__init__(s, c, search_backend=_FakeSearchBackend())
+
+    orch_mod.Track2WebAuditor = _PatchedAuditor  # type: ignore[misc]
+    try:
+        r1, md1, _ = orch.scan(
+            work_title="测试漫画作品",
+            author_name="测试漫画家",
+            media_type="manga",
+            enable_web=True,
+            deep_web=True,
+            save_report=False,
+        )
+        assert r1.verdict == "RED"
+        assert r1.media_type == "manga"
+        assert "漫画（日漫 / 韩漫 / 国漫）" in md1
+        assert "本次全网风评检索参考帖子与原链接" in md1
+        assert not r1.from_cache
+        calls_after_first = llm.calls
+
+        # 同作品 + 同作者 + 同载体 → 命中缓存，不消耗新 LLM 调用
+        r2, _, _ = orch.scan(
+            work_title="测试漫画作品",
+            author_name="测试漫画家",
+            media_type="manga",
+            enable_web=True,
+            deep_web=True,
+            save_report=False,
+        )
+        assert r2.from_cache is True
+        assert llm.calls == calls_after_first
+
+        # 切换载体 manga -> anime → 缓存隔离，重新联网审计！
+        r3, _, _ = orch.scan(
+            work_title="测试漫画作品",
+            author_name="测试漫画家",
+            media_type="anime",
+            enable_web=True,
+            deep_web=True,
+            save_report=False,
+        )
+        assert r3.from_cache is False
+        assert r3.media_type == "anime"
+        assert llm.calls > calls_after_first
+    finally:
+        orch_mod.Track2WebAuditor = orig_cls  # type: ignore[misc]

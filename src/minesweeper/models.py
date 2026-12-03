@@ -46,6 +46,15 @@ FactCategory = Literal[
 SeverityCode = Literal["S", "A", "B"]
 VerdictCode = Literal["GREEN", "YELLOW", "RED"]
 MediaStatusCode = Literal["SAFE", "WARN", "KILL", "UNKNOWN"]
+WorkMediaType = Literal["mixed", "manga", "anime", "novel", "game"]
+
+MEDIA_TYPE_LABELS: dict[str, str] = {
+    "manga": "漫画（日漫 / 韩漫 / 国漫）",
+    "anime": "动漫 / 番剧",
+    "novel": "轻小说 / 网文",
+    "game": "Galgame / 视觉小说",
+    "mixed": "全载体综合",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -210,8 +219,11 @@ class AuthorReputationSummary(BaseModel):
 class WebAuditResult(BaseModel):
     work_title: str
     author_name: str = ""
+    media_type: str = "mixed"
+    media_type_label: str = ""
     queries_executed: list[str] = Field(default_factory=list)
     raw_snippet_count: int = 0
+    web_sources: list[dict[str, str]] = Field(default_factory=list)
     media_matrix: list[MediaFormatVerdict] = Field(default_factory=list)
     author_reputation: AuthorReputationSummary = Field(default_factory=AuthorReputationSummary)
     findings: list[WebEvidenceItem] = Field(default_factory=list)
@@ -322,6 +334,8 @@ class NovelSummaryDossier(BaseModel):
 class AuditReport(BaseModel):
     work_title: str
     author_name: str = ""
+    media_type: str = "mixed"
+    media_type_label: str = ""
     generated_at: str = Field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     rules_version: str = "1.1.0"
     rules_version_hash: str = ""
@@ -355,3 +369,4 @@ class AuditReport(BaseModel):
     summary_dossier: NovelSummaryDossier | None = None
     author_detailed_evidence: str = ""
     author_source_urls: list[str] = Field(default_factory=list)
+    web_sources: list[dict[str, str]] = Field(default_factory=list)

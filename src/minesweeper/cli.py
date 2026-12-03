@@ -199,9 +199,13 @@ def list_blacklist() -> None:
 @app.command("scan")
 def scan(
     file: Path | None = typer.Option(None, "--file", "-f", exists=True, help="本地小说文件路径（.txt / .epub）"),
-    title: str | None = typer.Option(None, "--title", "-t", help="作品名（传 --file 时可自动从文件名识别）"),
-    author: str | None = typer.Option(None, "--author", "-a", help="作者名（可选）"),
+    title: str | None = typer.Option(None, "--title", "-t", help="作品名（漫画/动漫直接输名称+作者即可风评排雷）"),
+    author: str | None = typer.Option(None, "--author", "-a", help="作者 / 漫画家 / 原作者名（推荐填写，防同名撞车）"),
+    media: str = typer.Option("mixed", "--media", "-m", help="作品载体：manga / anime / novel / game / mixed"),
+    alias: str = typer.Option("", "--alias", help="别名或日文原名（逗号分隔，可选）"),
+    focus: str = typer.Option("", "--focus", help="特别关注的雷点线索（可选）"),
     web: bool = typer.Option(True, "--web/--no-web", help="是否同时执行轨道二全网风评检索"),
+    deep_web: bool = typer.Option(True, "--deep-web/--std-web", help="是否启用轨道二双轮深度风评检索"),
     start_chapter: int = typer.Option(1, "--start-chapter", min=1, help="起始章节序号（1-based，用于区间试扫）"),
     max_chapters: int | None = typer.Option(None, "--max-chapters", min=1, help="最多扫描章节数（如先试扫前 34 章）"),
     concurrency: int = typer.Option(4, "--concurrency", "-c", min=1, max=8, help="轨道一并发波次大小"),
@@ -209,7 +213,7 @@ def scan(
     summary: bool = typer.Option(True, "--summary/--no-summary", help="是否生成折叠区「结局归宿 & 男女主双侧雷点总结」"),
     show_spoilers: bool = typer.Option(False, "--show-spoilers", help="在终端同时打印剧透细节（默认仅展示防剧透结论）"),
 ) -> None:
-    """运行双轨排雷扫描（支持纯书名查网评、纯本地正文扫描或双轨联动）。"""
+    """运行双轨排雷扫描（支持漫画/动漫名称+作者风评排雷、本地小说正文深扫或双轨联动）。"""
     settings = load_settings()
     orch = MinesweeperOrchestrator(settings)
 
@@ -232,7 +236,11 @@ def scan(
             file_path=file,
             work_title=title,
             author_name=author,
+            media_type=media,
+            aliases=alias,
+            focus_hint=focus,
             enable_web=web,
+            deep_web=deep_web,
             start_chapter=start_chapter,
             max_chapters=max_chapters,
             concurrency=concurrency,

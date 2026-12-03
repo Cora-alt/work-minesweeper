@@ -149,7 +149,7 @@ def main() -> None:
         import webview
 
         webview.create_window(
-            title="轻小说扫雷助手 · Work Minesweeper",
+            title="轻小说 / 漫画 / 动漫扫雷助手 · Work Minesweeper",
             url=url,
             width=1360,
             height=880,

@@ -10,10 +10,10 @@ from minesweeper.config import AppSettings
 from minesweeper.engine.judge import RuleJudge
 from minesweeper.engine.summarizer import NovelDossierSynthesizer
 from minesweeper.llm.client import BaseLLMClient, create_llm_client
-from minesweeper.models import AuditReport, WebAuditResult
+from minesweeper.models import MEDIA_TYPE_LABELS, AuditReport, WebAuditResult
 from minesweeper.report.renderer import render_markdown_report, save_report_markdown
 from minesweeper.storage.blacklist_repo import BlacklistRepository
-from minesweeper.storage.database import DatabaseManager
+from minesweeper.storage.database import DatabaseManager, normalize_name
 from minesweeper.track1_text.extractor import Track1Auditor, Track1Result
 from minesweeper.track1_text.loader import compute_file_sha256, infer_title_and_author
 from minesweeper.track2_web.searcher import Track2WebAuditor
@@ -44,7 +44,11 @@ class MinesweeperOrchestrator:
         file_path: Path | None = None,
         work_title: str | None = None,
         author_name: str | None = None,
+        media_type: str = "mixed",
+        aliases: str = "",
+        focus_hint: str = "",
         enable_web: bool = True,
+        deep_web: bool = True,
         start_chapter: int = 1,
         max_chapters: int | None = None,
         concurrency: int | None = None,
@@ -59,6 +63,9 @@ class MinesweeperOrchestrator:
 
         inferred_title = ""
         inferred_author = ""
+        mt = (media_type or ("novel" if file_path is not None else "mixed")).strip().lower()
+        if mt not in MEDIA_TYPE_LABELS:
+            mt = "mixed"
         scoped_sha: str | None = None
         if file_path is not None:
             inferred_title, inferred_author = infer_title_and_author(file_path)
@@ -70,8 +77,22 @@ class MinesweeperOrchestrator:
         if not title and file_path is None:
             raise ValueError("必须提供 --file 本地小说文件或 --title 作品名之一。")
 
-        # Step 0A: 纯查书模式（无本地文件）优先查本地 SQLite 黑名单秒出
+        if file_path is None:
+            # 纯风评模式缓存键纳入载体、作者与检索参数，避免改载体/补作者后误命中旧缓存
+            scoped_sha = (
+                f"web:{mt}:{normalize_name(author)}:{normalize_name(aliases)}:"
+                f"{normalize_name(focus_hint)}:{'deep' if deep_web else 'std'}"
+            )
+
+        # Step 0A: 纯查书/风评模式（无本地文件）优先查本地 SQLite 黑名单秒出（同步兼容别名检索）
         blacklist_rec = self.repo.lookup_work_blacklist(title) if title else None
+        if not blacklist_rec and aliases.strip():
+            for alias_candidate in aliases.replace("，", ",").replace("/", ",").split(","):
+                alias_clean = alias_candidate.strip()
+                if len(alias_clean) >= 2:
+                    blacklist_rec = self.repo.lookup_work_blacklist(alias_clean)
+                    if blacklist_rec:
+                        break
         author_db_rec = self.repo.lookup_author(author) if author else None
         if not author_db_rec and blacklist_rec and blacklist_rec["work"].get("author_name"):
             author_db_rec = self.repo.lookup_author(str(blacklist_rec["work"]["author_name"]))
@@ -82,9 +103,10 @@ class MinesweeperOrchestrator:
             report = self.judge.judge(
                 work_title=str(blacklist_rec["work"]["canonical_title"]),
                 author_name=author or str(blacklist_rec["work"].get("author_name") or ""),
+                media_type=mt,
                 blacklist_record=blacklist_rec,
                 author_db_record=author_db_rec,
-                scanned_scope_note="本地 SQLite 黑名单秒命中（未消耗 API Token）",
+                scanned_scope_note=f"本地 SQLite 黑名单秒命中（{MEDIA_TYPE_LABELS[mt]} · 未消耗 API Token；如需联网复核请勾选强制深扫）",
             )
             report.usage.elapsed_seconds = time.perf_counter() - t0
             md = render_markdown_report(report)
@@ -98,7 +120,7 @@ class MinesweeperOrchestrator:
                 cached_report, cached_md = cached
                 cached_report.from_cache = True
                 if on_status:
-                    on_status(f"命中本地扫描缓存：《{title}》（规则版本一致）。")
+                    on_status(f"命中本地扫描缓存：《{title}》（规则与检索参数一致）。")
                 return cached_report, cached_md, None
 
         llm = self._get_llm()
@@ -124,24 +146,39 @@ class MinesweeperOrchestrator:
         # Step 2: 轨道二（全网风评检索 & 作者场外核验）
         if enable_web and title:
             if on_status:
-                on_status(f"启动轨道二：全网最新风评、跨载体差异与作者场外检索（《{title}》）...")
+                on_status(
+                    f"启动轨道二：全网「{MEDIA_TYPE_LABELS[mt]}」风评、跨载体差异与作者场外检索"
+                    f"（《{title}》{f' · {author}' if author else ''}）..."
+                )
             t2 = Track2WebAuditor(self.settings, llm)
-            web_res = t2.audit_work(work_title=title, author_name=author)
+            web_res = t2.audit_work(
+                work_title=title,
+                author_name=author,
+                media_type=mt,
+                aliases=aliases,
+                focus_hint=focus_hint,
+                deep_mode=deep_web,
+                on_status=on_status,
+            )
             if not author_db_rec and web_res.author_name:
                 author_db_rec = self.repo.lookup_author(web_res.author_name)
 
         # Step 3: 确定性 S/A/B 裁决
-        scope_parts: list[str] = []
+        scope_parts: list[str] = [f"载体：{MEDIA_TYPE_LABELS[mt]}"]
         if track1_res:
             scope_parts.append(f"本地文本：{track1_res.scanned_chapters_desc}")
         if web_res:
-            scope_parts.append(f"全网风评：共检索去重摘要 {web_res.raw_snippet_count} 条")
+            scope_parts.append(
+                f"全网风评（{'双轮深搜' if deep_web else '标准'}）：执行 {len(web_res.queries_executed)} 组查询，"
+                f"汇总去重摘要 {web_res.raw_snippet_count} 条"
+            )
         if blacklist_rec:
             scope_parts.append("联动本地黑名单参考")
 
         report = self.judge.judge(
             work_title=title,
             author_name=author,
+            media_type=mt,
             atomic_facts=track1_res.atomic_facts if track1_res else None,
             ledger=track1_res.ledger if track1_res else None,
             watchlist_pairs=track1_res.watchlist_pairs if track1_res else None,

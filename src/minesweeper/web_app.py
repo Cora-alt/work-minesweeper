@@ -25,7 +25,7 @@ from minesweeper.user_settings import (
 )
 
 st.set_page_config(
-    page_title="轻小说扫雷助手",
+    page_title="轻小说 / 漫画 / 动漫扫雷助手",
     page_icon="🛡️",
     layout="wide",
 )
@@ -43,6 +43,15 @@ repo = BlacklistRepository(db)
 
 def render_report_ui(report: AuditReport, markdown_text: str) -> None:
     st.subheader(f"《{report.work_title}》体检结论：{report.verdict_badge}")
+    meta_bits: list[str] = []
+    if report.media_type_label:
+        meta_bits.append(f"载体：`{report.media_type_label}`")
+    if report.author_name:
+        meta_bits.append(f"作者：`{report.author_name}`")
+    if report.scanned_scope_note:
+        meta_bits.append(report.scanned_scope_note)
+    if meta_bits:
+        st.caption(" ｜ ".join(meta_bits))
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("🔴 S 级死刑", report.radar_counts.get("S", 0))
     c2.metric("🟡 A 级微毒", report.radar_counts.get("A", 0))
@@ -194,6 +203,19 @@ def render_report_ui(report: AuditReport, markdown_text: str) -> None:
             if h.extra_note:
                 st.caption(h.extra_note)
 
+    if report.web_sources:
+        with st.expander(
+            f"🔗 [点击展开] 本次全网风评参考社区帖子与原链接（{len(report.web_sources)} 条）",
+            expanded=False,
+        ):
+            for idx_s, src in enumerate(report.web_sources, start=1):
+                comm = src.get("community", "网页")
+                dim = src.get("dimension", "")
+                title_s = src.get("title", src.get("url", ""))
+                url_s = src.get("url", "")
+                dim_part = f" · {dim}" if dim else ""
+                st.markdown(f"{idx_s}. `[{comm}{dim_part}]` [{title_s}]({url_s})")
+
     st.download_button(
         label="📥 下载完整防剧透 Markdown 体检报告",
         data=markdown_text,
@@ -202,7 +224,7 @@ def render_report_ui(report: AuditReport, markdown_text: str) -> None:
     )
 
 
-st.title("🛡️ 轻小说扫雷助手 · Work Minesweeper")
+st.title("🛡️ 轻小说 / 漫画 / 动漫扫雷助手 · Work Minesweeper")
 st.caption(
     f"引擎：`{settings.llm_provider}` (`{settings.model_text}`) ｜ "
     f"联网搜索：`{settings.web_search_backend}` ｜ "
@@ -210,106 +232,222 @@ st.caption(
 )
 
 tab_scan, tab_reports, tab_blacklist, tab_rules, tab_settings = st.tabs(
-    ["🔍 塞作品排雷", "📂 历史体检报告", "📚 本地黑名单库", "⚙️ 排雷规则预设", "🔑 API 与软件设置"]
+    ["🔍 作品排雷体检", "📂 历史体检报告", "📚 本地黑名单库", "⚙️ 排雷规则预设", "🔑 API 与软件设置"]
 )
 
 with tab_scan:
-    col_l, col_r = st.columns([2, 1])
-    samples_dir = settings.project_root / "data" / "samples"
-    local_samples = sorted(
-        [p for p in samples_dir.glob("*") if p.suffix.lower() in (".txt", ".epub")]
+    scan_mode = st.radio(
+        "选择排雷模式",
+        [
+            "🌐 漫画 / 动漫 / 轻小说 · 名称+作者全网风评扫雷（无需文本）",
+            "📄 小说全文显微扫雷（上传 TXT / EPUB + 联动风评）",
+        ],
+        horizontal=True,
+        key="main_scan_mode",
     )
+    is_web_only_mode = scan_mode.startswith("🌐")
 
-    with col_l:
-        uploaded = st.file_uploader(
-            "直接拖入小说文件（支持 .txt / .epub，随时拖随时扫）",
-            type=["txt", "epub"],
-        )
-        sample_options = ["（不使用预设样本，直接上传或仅查书名）", *[p.name for p in local_samples]]
-        selected_sample = st.selectbox("或者直接点选 data/samples/ 中已有的本地小说", sample_options)
+    if is_web_only_mode:
+        col_wl, col_wr = st.columns([2, 1])
+        media_keys = ["manga", "anime", "novel", "game", "mixed"]
+        media_display = {
+            "manga": "🖼️ 漫画（日漫 / 韩漫 / 国漫）",
+            "anime": "🎬 动漫 / 番剧 / 剧场版",
+            "novel": "📖 轻小说 / 网文",
+            "game": "🎮 Galgame / 视觉小说",
+            "mixed": "🌐 全载体综合（不限类型）",
+        }
+        with col_wl:
+            selected_media = st.selectbox(
+                "作品载体类型（自动按载体定制贴吧 / NGA / Bangumi / 知乎检索词）",
+                media_keys,
+                format_func=lambda k: media_display[k],
+                key="web_media_type",
+            )
+            c_name, c_author = st.columns([3, 2])
+            with c_name:
+                web_title_input = st.text_input(
+                    "作品名称 *",
+                    placeholder="例如：怪怪守护神、租借女友、辉夜大小姐想让我告白",
+                    key="web_work_title",
+                )
+            with c_author:
+                web_author_input = st.text_input(
+                    "作者 / 漫画家 / 原作者（推荐填写）",
+                    placeholder="防同名撞车 + 联动 X / Fanbox 场外前科",
+                    key="web_work_author",
+                )
+            c_alias, c_focus = st.columns(2)
+            with c_alias:
+                web_alias_input = st.text_input(
+                    "别名 / 原文名（选填，逗号分隔）",
+                    placeholder="例如：つぐもも、常用简称，冷门译名很有用",
+                    key="web_work_aliases",
+                )
+            with c_focus:
+                web_focus_input = st.text_input(
+                    "特别关注的雷点或问题（选填）",
+                    placeholder="例如：动画删减与漫画区别、后期有没有喂屎",
+                    key="web_work_focus",
+                )
+        with col_wr:
+            web_deep_mode = st.checkbox(
+                "启用双轮深度风评检索（推荐：高召回 + 稀疏自动补搜）",
+                value=True,
+                key="web_deep_mode",
+            )
+            web_enable_summary = st.checkbox(
+                "生成折叠区「结局归宿 & 男女主双侧雷点总结」",
+                value=True,
+                key="web_enable_summary",
+            )
+            web_force_scan = st.checkbox(
+                "跳过本地黑名单秒判/缓存，强制实时联网复核",
+                value=False,
+                key="web_force_scan",
+            )
+            st.info(
+                "💡 专为**漫画 / 动漫 / 轻小说**打造：只需输入作品名和作者，"
+                "自动并发扫描贴吧、NGA、Bangumi、知乎、豆瓣、巴哈姆特与作者推特/Fanbox，"
+                "解码防吞黑话并交叉核验跨载体差异。"
+            )
 
-        inferred_t, inferred_a = "", ""
-        if uploaded is not None:
-            inferred_t, inferred_a = infer_title_and_author(Path(uploaded.name))
-        elif selected_sample != sample_options[0]:
-            inferred_t, inferred_a = infer_title_and_author(samples_dir / selected_sample)
+        if st.button("🚀 开始全网风评排雷", type="primary", use_container_width=True, key="btn_web_scan"):
+            if not web_title_input.strip():
+                st.error("请至少输入一个作品名称！")
+            else:
+                status_box = st.empty()
+                pbar = st.progress(0.15, text="正在准备全网风评检索...")
+                orch = MinesweeperOrchestrator(settings)
 
-        title_input = st.text_input(
-            "作品名（传文件时可留空自动识别；不传文件时直接输书名查黑名单 + 全网风评）",
-            value=inferred_t,
-        )
-        author_input = st.text_input(
-            "作者名（可选，便于联动作者前科与 X / Fanbox 场外检索）",
-            value=inferred_a,
-        )
-
-    with col_r:
-        enable_web = st.checkbox("启用轨道二：全网风评 & 场外检索", value=True)
-        enable_summary = st.checkbox("生成折叠区「结局归宿 & 男女主双侧雷点总结」", value=True)
-        force_scan = st.checkbox("忽略缓存/黑名单秒判，强制重新深扫", value=False)
-        max_ch = st.number_input(
-            "只试扫前 N 章（0 = 全本深扫，支持断点续传）",
-            min_value=0,
-            max_value=5000,
-            value=0,
-            step=10,
-        )
-        concurrency = st.slider("轨道一并发波次", min_value=1, max_value=6, value=4)
-
-    if st.button("🚀 开始排雷体检", type="primary", use_container_width=True):
-        chosen_local_file: Path | None = None
-        if selected_sample != sample_options[0] and uploaded is None:
-            chosen_local_file = samples_dir / selected_sample
-
-        if uploaded is None and chosen_local_file is None and not title_input.strip():
-            st.error("请至少拖入一本小说、选择已有样本，或者输入一个作品名！")
-        else:
-            status_box = st.empty()
-            pbar = st.progress(0.0)
-            orch = MinesweeperOrchestrator(settings)
-
-            tmp_path: Path | None = None
-            try:
-                scan_file = chosen_local_file
-                if uploaded is not None:
-                    suffix = Path(uploaded.name).suffix
-                    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
-                        tf.write(uploaded.getvalue())
-                        tmp_path = Path(tf.name)
-                    scan_file = tmp_path
-
-                final_title = title_input.strip() or inferred_t
-
-                def _on_status(msg: str) -> None:
+                def _on_web_status(msg: str) -> None:
                     status_box.info(msg)
-
-                def _on_progress(done: int, total: int, label: str) -> None:
-                    if total > 0:
-                        pbar.progress(
-                            min(1.0, done / total),
-                            text=f"轨道一审计中 ({done}/{total})：{label}",
-                        )
+                    if "第一轮" in msg:
+                        pbar.progress(0.35, text=msg)
+                    elif "第二轮" in msg:
+                        pbar.progress(0.58, text=msg)
+                    elif "黑话解码" in msg:
+                        pbar.progress(0.75, text=msg)
+                    elif "合成折叠区" in msg:
+                        pbar.progress(0.90, text=msg)
 
                 report, md_text, saved_path = orch.scan(
-                    file_path=scan_file,
-                    work_title=final_title or None,
-                    author_name=author_input.strip() or None,
-                    enable_web=enable_web,
-                    max_chapters=int(max_ch) if max_ch > 0 else None,
-                    concurrency=concurrency,
-                    force=force_scan,
-                    enable_summary=enable_summary,
+                    file_path=None,
+                    work_title=web_title_input.strip(),
+                    author_name=web_author_input.strip() or None,
+                    media_type=selected_media,
+                    aliases=web_alias_input.strip(),
+                    focus_hint=web_focus_input.strip(),
+                    enable_web=True,
+                    deep_web=web_deep_mode,
+                    force=web_force_scan,
+                    enable_summary=web_enable_summary,
                     save_report=True,
-                    on_status=_on_status,
-                    on_progress=_on_progress,
+                    on_status=_on_web_status,
                 )
-                pbar.progress(1.0, text="排雷完成！")
+                pbar.progress(1.0, text="全网风评排雷完成！")
                 if saved_path:
                     status_box.success(f"防剧透报告已保存：{saved_path.name}")
                 render_report_ui(report, md_text)
-            finally:
-                if tmp_path and tmp_path.exists():
-                    tmp_path.unlink(missing_ok=True)
+    else:
+        col_l, col_r = st.columns([2, 1])
+        samples_dir = settings.project_root / "data" / "samples"
+        local_samples = sorted(
+            [p for p in samples_dir.glob("*") if p.suffix.lower() in (".txt", ".epub")]
+        )
+
+        with col_l:
+            uploaded = st.file_uploader(
+                "直接拖入小说文件（支持 .txt / .epub，随时拖随时扫）",
+                type=["txt", "epub"],
+            )
+            sample_options = ["（不使用预设样本，直接上传文件）", *[p.name for p in local_samples]]
+            selected_sample = st.selectbox("或者直接点选 data/samples/ 中已有的本地小说", sample_options)
+
+            inferred_t, inferred_a = "", ""
+            if uploaded is not None:
+                inferred_t, inferred_a = infer_title_and_author(Path(uploaded.name))
+            elif selected_sample != sample_options[0]:
+                inferred_t, inferred_a = infer_title_and_author(samples_dir / selected_sample)
+
+            title_input = st.text_input(
+                "作品名（传文件时可留空自动识别）",
+                value=inferred_t,
+            )
+            author_input = st.text_input(
+                "作者名（可选，便于联动作者前科与 X / Fanbox 场外检索）",
+                value=inferred_a,
+            )
+
+        with col_r:
+            enable_web = st.checkbox("启用轨道二：联动全网风评 & 场外检索", value=True)
+            enable_summary = st.checkbox("生成折叠区「结局归宿 & 男女主双侧雷点总结」", value=True)
+            force_scan = st.checkbox("忽略缓存/黑名单秒判，强制重新深扫", value=False)
+            max_ch = st.number_input(
+                "只试扫前 N 章（0 = 全本深扫，支持断点续传）",
+                min_value=0,
+                max_value=5000,
+                value=0,
+                step=10,
+            )
+            concurrency = st.slider("轨道一并发波次", min_value=1, max_value=6, value=4)
+
+        if st.button("🚀 开始全文 + 风评双轨排雷", type="primary", use_container_width=True, key="btn_text_scan"):
+            chosen_local_file: Path | None = None
+            if selected_sample != sample_options[0] and uploaded is None:
+                chosen_local_file = samples_dir / selected_sample
+
+            if uploaded is None and chosen_local_file is None and not title_input.strip():
+                st.error("请拖入一本小说、选择已有样本，或切回上方「名称+作者全网风评扫雷」模式！")
+            else:
+                status_box = st.empty()
+                pbar = st.progress(0.0)
+                orch = MinesweeperOrchestrator(settings)
+
+                tmp_path: Path | None = None
+                try:
+                    scan_file = chosen_local_file
+                    if uploaded is not None:
+                        suffix = Path(uploaded.name).suffix
+                        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
+                            tf.write(uploaded.getvalue())
+                            tmp_path = Path(tf.name)
+                        scan_file = tmp_path
+
+                    final_title = title_input.strip() or inferred_t
+
+                    def _on_status(msg: str) -> None:
+                        status_box.info(msg)
+
+                    def _on_progress(done: int, total: int, label: str) -> None:
+                        if total > 0:
+                            pbar.progress(
+                                min(1.0, done / total),
+                                text=f"轨道一审计中 ({done}/{total})：{label}",
+                            )
+
+                    report, md_text, saved_path = orch.scan(
+                        file_path=scan_file,
+                        work_title=final_title or None,
+                        author_name=author_input.strip() or None,
+                        media_type="novel",
+                        enable_web=enable_web,
+                        deep_web=False,
+                        max_chapters=int(max_ch) if max_ch > 0 else None,
+                        concurrency=concurrency,
+                        force=force_scan,
+                        enable_summary=enable_summary,
+                        save_report=True,
+                        on_status=_on_status,
+                        on_progress=_on_progress,
+                    )
+                    pbar.progress(1.0, text="排雷完成！")
+                    if saved_path:
+                        status_box.success(f"防剧透报告已保存：{saved_path.name}")
+                    render_report_ui(report, md_text)
+                finally:
+                    if tmp_path and tmp_path.exists():
+                        tmp_path.unlink(missing_ok=True)
 
 with tab_reports:
     st.markdown("### 📂 已生成的防剧透体检报告（默认折叠剧透）")

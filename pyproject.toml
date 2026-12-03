@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "work-minesweeper"
-version = "0.1.0"
-description = "面向纯爱/后宫爽文读者的双轨 AI 作品排雷 Agent（本地正文显微审计 + 全网最新风评检索 + 防剧透体检报告）"
+version = "1.1.0"
+description = "面向纯爱/后宫爽文读者的双轨 AI 轻小说/漫画/动漫排雷软件（名称+作者全网风评深搜 + 本地正文显微审计 + 防剧透体检报告）"
 readme = "ANTIGRAVITY_HANDOFF.md"
 requires-python = ">=3.11"
 dependencies = [

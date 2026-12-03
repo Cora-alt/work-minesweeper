@@ -75,6 +75,7 @@ def render_markdown_report(report: AuditReport) -> str:
         "| 项目 | 内容 |",
         "| :--- | :--- |",
         f"| **作品名** | 《{report.work_title}》 |",
+        f"| **作品载体** | {report.media_type_label or '全载体综合'} |",
         f"| **作者** | {report.author_name or '未知'} |",
         f"| **审计路径** | {track_str} |",
         f"| **扫描范围** | {report.scanned_scope_note or '标准全量'} |",
@@ -258,6 +259,21 @@ def render_markdown_report(report: AuditReport) -> str:
             )
             lines.append("")
         lines.extend(["</details>", ""])
+
+    if report.web_sources:
+        lines.extend([
+            "<details>",
+            f"<summary>🔗 [点击展开] 本次全网风评检索参考帖子与原链接（共 {len(report.web_sources)} 条）</summary>",
+            "",
+        ])
+        for idx, src in enumerate(report.web_sources, start=1):
+            comm = src.get("community", "网页")
+            dim = src.get("dimension", "")
+            title_s = src.get("title", src.get("url", ""))
+            url_s = src.get("url", "")
+            dim_part = f" · {dim}" if dim else ""
+            lines.append(f"{idx}. `[{comm}{dim_part}]` [{title_s}]({url_s})")
+        lines.extend(["", "</details>", ""])
 
     # 技术与 Token 消耗折叠统计
     lines.extend([

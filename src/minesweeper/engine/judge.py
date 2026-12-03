@@ -8,6 +8,7 @@ from typing import Any
 
 from minesweeper.config import RulesConfig
 from minesweeper.models import (
+    MEDIA_TYPE_LABELS,
     AtomicFact,
     AuditReport,
     CharacterLedger,
@@ -323,6 +324,7 @@ class RuleJudge:
         self,
         work_title: str,
         author_name: str = "",
+        media_type: str = "mixed",
         atomic_facts: list[AtomicFact] | None = None,
         ledger: CharacterLedger | None = None,
         watchlist_pairs: list[dict[str, str]] | None = None,
@@ -463,7 +465,7 @@ class RuleJudge:
             if author_spin_detected:
                 advice_parts.append("【防洗脑预警】正文中检测到作者后记或心理独白试图美化/洗白越界事实，本报告已按客观行为穿透裁决。")
         elif web_empty_only and not a_hits:
-            advice_parts.append("本次全网检索未获取到有效摘要（可能受网络波动或冷门作品影响），系统拒绝盲目给出绿色安全背书；建议更换搜索后端或导入本地文本审计。")
+            advice_parts.append("本次全网检索未获取到有效摘要（可能受网络波动、译名差异或作品冷门影响），系统拒绝盲目给出绿色安全背书；建议补充作者名/日文别名重试，或在设置中切换博查/Tavily/Gemini 搜索后端。")
         elif verdict == "YELLOW":
             advice_parts.append(
                 f"未检出实锤 S 级核爆，但命中 {len(a_hits)} 项 A 级微毒/时代雷预警"
@@ -481,9 +483,16 @@ class RuleJudge:
             or (str(blacklist_record["work"].get("author_name") or "") if blacklist_record else "")
         )
 
+        resolved_media = (
+            media_type
+            if media_type in MEDIA_TYPE_LABELS
+            else (web_result.media_type if web_result and web_result.media_type in MEDIA_TYPE_LABELS else "mixed")
+        )
         return AuditReport(
             work_title=work_title,
             author_name=resolved_author,
+            media_type=resolved_media,
+            media_type_label=MEDIA_TYPE_LABELS[resolved_media],
             rules_version=self.rules.version,
             rules_version_hash=self.rules_version_hash,
             verdict=verdict,
@@ -504,4 +513,5 @@ class RuleJudge:
             character_ledger=ledger,
             author_detailed_evidence=author_detail,
             author_source_urls=author_urls,
+            web_sources=web_result.web_sources if web_result else [],
         )
