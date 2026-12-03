@@ -1,0 +1,287 @@
+# 作品排雷 Agent — 个人排雷规则库
+# 融合 ANTIGRAVITY_HANDOFF.md 与 贴吧《胃疼，有雷点的动漫排雷贴》(p/10554325013) 参考体系
+version: "1.2.0"
+
+user_profile:
+  name: "default_strict_harem_pure_love"
+  reader_pov: "mc_self_insert"          # 代入男主视角：女主对男主本人的亲密互动与开后宫属正常爽点，放行不判雷
+  allow_mc_harem_intimacy: true         # 明确放行女主与男主本人的拥抱/接吻/同床/发糖/后宫共存
+  likes:
+    - "纯爱、感情线干净且双向唯一"
+    - "多女主纯爱后宫（接受开后宫，但后宫全员对男主必须排他）"
+    - "主角强势果断、有仇必报、不憋屈、无多余束缚"
+  strict_mode: true
+  # 严格禁豁免开关（全部为 false 代表严禁 AI 自行洗白）
+  exemptions:
+    exempt_non_human_males: false       # 严禁以雄性式神 / 使魔 / 人外豁免
+    exempt_no_penetration: false        # 严禁以“没插进去 / 青年漫分级擦边福利”豁免
+    exempt_comedy_fanservice: false     # 严禁以“早期老番搞笑福利 / 日轻常见桥段”豁免
+    exempt_author_afterword_spin: false # 严禁被作者后记“这才是真爱”或心理独白洗脑
+
+# 最终定级徽章映射（防剧透顶层展示）
+verdict_badges:
+  RED:
+    badge: "🔴 核爆死刑（快跑）"
+    trigger: "命中任意 1 条已核实的 S 级规则（或作者场外实锤背刺）"
+  YELLOW:
+    badge: "🟡 谨慎入坑（含微毒）"
+    trigger: "无 S 级命中，但命中至少 1 条 A 级规则或存在跨卷重点监控对象"
+  GREEN:
+    badge: "🟢 放心冲"
+    trigger: "无 S/A 级命中（可包含折叠展示的 B 级隔离观察项）"
+
+# S / A / B 三级排雷规则
+# spoiler_free_tag 用于顶层「一图流雷点雷达」，严禁剧透具体角色或反转情节
+severity_rules:
+  S_CRITICAL_KILL:
+    level_name: "S 级 · 一票否决死刑"
+    action: "FAIL_FAST_RED"
+    rules:
+      - id: "S01_NTR_CHEATING"
+        spoiler_free_tag: "NTR / 出轨 / 夫前目犯"
+        description: "NTR、绿帽、夫前目犯、实质出轨、精神出轨、脚踏两条船或偷情行为"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "与非男主发生性关系、被轮或实质出轨（含夫前目犯）"
+          - "隐瞒男主与他人秘密恋爱、约会偷情或脚踏两条船"
+          - "被他人追求/迫婚后轻易倒戈、主动与非男主发生亲密关系"
+          - "以心理独白美化劈腿、借口恋爱自由实则背叛男主"
+
+      - id: "S02_NON_MC_INTIMACY"
+        spoiler_free_tag: "非男主亲密/身体越界"
+        description: "核心女主或后宫与非男主对象（含雄性式神/使魔/人外）发生亲吻、抚摸敏感部位、共浴、脱衣、留宿暧昧、做到只差最后一步"
+        applies_to: ["core_heroine", "candidate_harem"]
+        include_non_human_males: true
+        triggers:
+          - "与非男主男性或雄性非人个体接吻、强吻、献吻（含误认代餐献吻）"
+          - "被非男主抚摸胸/臀/隐私部位、脱衣、共浴"
+          - "与非男主留宿共处一室暧昧，或做到只差最后一步未插入"
+
+      - id: "S03_EX_OR_WHITE_MOONLIGHT"
+        spoiler_free_tag: "前任/白月光/代餐文学"
+        description: "前男友或白月光诈尸搅局，女主念旧动摇、拿男主当代餐或对比前任、青梅外边谈恋爱被甩回流粘男主"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "前男友/前暧昧对象/白月光回归，女主情绪明显动摇或隐瞒男主私下见面"
+          - "将男主或男二当作他人情感代餐 / 替身文学"
+          - "青梅/女主在外边跟学长或他人交往/失身，被甩后再回头贴男主甚至拿男主与前任对比"
+          - "对旧爱藕断丝连、保留定情信物或随时可能回流"
+
+      - id: "S04_COERCION_MOLESTATION"
+        spoiler_free_tag: "要挟猥亵/当面羞辱"
+        description: "反派、老师、上司、路人等以把柄要挟，当男主面或暗中猥亵、羞辱女主（哪怕未遂或包装成卖肉喜剧）"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "以成绩/把柄/秘密/权力要挟女主服从身体接触"
+          - "当男主面或暗中强迫露内裤、摸胸摸臀、勒内裤、强吻（含未遂）"
+          - "以检查/惩罚/治疗等名义进行的实质性骚扰与羞辱"
+
+      - id: "S05_ABDUCTION_TRAIN_HARASS"
+        spoiler_free_tag: "绑架/电车骚扰/凌辱恶趣味"
+        description: "强行绑架凌辱、电车痴汉骚扰、恶趣味轮番羞辱等刻意喂屎或制造胃疼的桥段"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "绑架监禁女主并施加猥亵、脱衣、拍照威胁等情节"
+          - "电车骚扰、痴汉得手且女主不敢反抗或被反复羞辱"
+          - "后期暴走出现强行凌辱、强奸/轮奸等恶意喂屎剧情"
+
+      - id: "S06_MC_SIMP_OR_GIVE_AWAY"
+        spoiler_free_tag: "男主送女/龟男/回流吃毒草"
+        description: "主角亲手送女、龟男窝囊、圣母原谅背叛者、放任女主嫁人/出轨无作为，或抛弃正常好女友后回流吃毒草"
+        applies_to: ["mc"]
+        triggers:
+          - "男主主动或被迫将女主/后宫推给其他男性（送女）"
+          - "遭遇背叛/戴绿帽/女主被欺辱时窝囊隐忍、圣母原谅或被动无作为"
+          - "交了忠诚正常的好女友后又分手回流找曾伤害/背叛自己的毒草女主"
+          - "男主本身渣男劈腿引发全员胃疼崩坏"
+
+      - id: "S07_PROMISCUOUS_PAST_TAKEOVER"
+        spoiler_free_tag: "混乱情史/援交神待/接盘"
+        description: "女主有混乱情史、援交（圆角女）、神待少女（以身换宿）或交易经历，男主当接盘侠（含外传/番外补完黑历史）"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "女主曾有援交、被包养、神待换宿、多任混乱性经历"
+          - "正篇隐瞒但在外传/设定集/游戏原版补完女主黑历史"
+          - "男主明知或被瞒当接盘侠，甚至忽略身旁好女孩执意接盘"
+
+      - id: "S08_OUT_OF_BAND_BACKSTAB"
+        spoiler_free_tag: "后期发病/续作毁人设/场外背刺"
+        description: "作者在 X（Twitter）、Fanbox、同人志、单行本外传、续作或大结局中画出/写出后宫与他人越界、毁前作女主等剧情"
+        applies_to: ["core_heroine", "candidate_harem", "author"]
+        triggers:
+          - "作者在 X / Twitter / Fanbox / Pixiv 发布女主或后宫与他人亲密/NTR 绘图或段子"
+          - "动画或前期正常，但漫画原著/轻小说后期/结局/特典出现实质越界反转"
+          - "续作全员降智、毁掉前作女主纯爱人设或强行喂屎"
+
+  A_MICRO_TOXIN_WARN:
+    level_name: "A 级 · 微毒/时代雷预警"
+    action: "WARN_YELLOW"
+    rules:
+      - id: "A01_PEEPING_GROPING_FANSERVICE"
+        spoiler_free_tag: "路人看胸看内裤/揩油走光"
+        description: "路人或男配盯看女主胸/内裤、偷窥、走光、顺手揩油等早期后宫常见“时代滤镜福利”"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "路人/男配色眯眯盯看女主胸部、内裤、走光或偷窥换衣/洗澡"
+          - "非男主顺手摸手、搂腰、袭胸揩油（即便被作者写成搞笑桥段）"
+
+      - id: "A02_DOUBLE_STANDARD_TSUNDERE"
+        spoiler_free_tag: "双标傲娇（对人娇对主傲）"
+        description: "同一阶段对男主冷脸、辱骂、暴力打骂、拆台贬低或不信任，却对其他男性温柔、顺从、脸红或容忍越界"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "对男主拳打脚踢、言语贬低，转头对其他帅哥/学长/男配害羞顺从"
+          - "把男主当男闺蜜吊着，自己谈恋爱却嫉妒破坏男主与其他女生的感情"
+          - "男主稍微靠近就发火，却允许其他男性肢体接触或亲昵称呼"
+
+      - id: "A03_CANDIDATE_ENTANGLEMENT"
+        spoiler_free_tag: "候选女主与男配纠缠（跨卷追踪）"
+        description: "候选女主与具名帅哥男配长期互动密切、界限模糊，存在后期爆雷风险，需标记重点监控"
+        applies_to: ["candidate_harem"]
+        triggers:
+          - "候选女主与特定具名男配频繁单独相处、情绪依赖或关系暧昧不明"
+          - "未达 S 级身体越界，但排他性存在明显隐患"
+
+      - id: "A04_MISIDENTIFIED_LEWD_CHAT"
+        spoiler_free_tag: "误认网友发私密照/口嗨约见"
+        description: "女主在误以为对方是陌生网友的情况下发送私密照或口嗨约见（即使对方实际上是男主）"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "女主以为聊天/匿名对象是陌生人而发送暴露照、大尺度调情或答应线下见面"
+          - "即便事后揭晓对方就是男主，仍须高亮提示并说明真相"
+
+      - id: "A05_LATE_POLARIZATION_RISK"
+        spoiler_free_tag: "伪纯爱党争/后期风评分化"
+        description: "打着纯爱旗号实则党争/擦边胃疼，或前中期正常但后期风评明显分化、存在烂尾或跨载体删减雷点风险"
+        applies_to: ["work"]
+        triggers:
+          - "宣传纯爱但实际为多角党争、男女主各自与他人亲密试探"
+          - "动画和谐删减了原作游戏/漫画/轻小说中的雷点，入原作坑有风险"
+          - "后期卷数评价两极分化，读者频繁预警胃疼但尚未出现实锤 S 级"
+
+  B_ISOLATED_NOTE:
+    level_name: "B 级 · 隔离观察（折叠展示）"
+    action: "FOLD_NOTE_ONLY"
+    rules:
+      - id: "B01_SIDE_CHAR_DARK_PAST"
+        spoiler_free_tag: "纯配角暗黑背景（已隔离）"
+        description: "暗黑、被欺负或悲惨过往仅发生在非女主纯配角身上，未波及核心女主/后宫（男主已清算更佳）"
+        applies_to: ["side_female"]
+        triggers:
+          - "纯配角/路人女性曾遭反派欺压，不进后宫且不影响核心感情线"
+
+      - id: "B02_REJECTED_OR_COUNTERED_HARASS"
+        spoiler_free_tag: "单方面搭讪已冷拒/反杀"
+        description: "女主单方面被路人/男配搭讪、跟踪或骚扰，但女主明确冷脸拒绝或男主/女主当场反杀零憋屈"
+        applies_to: ["core_heroine", "candidate_harem"]
+        triggers:
+          - "反派/路人搭讪骚扰未得逞，被干脆利落打脸清算，全程零憋屈"
+
+      - id: "B03_UNVERIFIED_RUMOR"
+        spoiler_free_tag: "网络孤证传闻（存疑待核）"
+        description: "仅见于单一帖文或明显党争互黑场景的孤证爆料，缺乏多源佐证或原文/原图依据"
+        applies_to: ["work", "author"]
+        triggers:
+          - "仅有单一匿名评论指控，与其他主流读者描述矛盾且无实锤"
+
+# 作品标准化标签体系（参考贴吧排雷帖 + 本项目规则，便于 SQLite 检索与一图流打标）
+tag_taxonomy:
+  red_flags:
+    - "真搞牛/实锤NTR"
+    - "擦边牛/式神人外擦边"
+    - "夫前目犯"
+    - "代餐/替身文学"
+    - "援交/神待少女"
+    - "混乱情史/非处接盘"
+    - "男主龟男/送女/吃回头草"
+    - "青梅背刺/送一血回流"
+    - "要挟猥亵/绑架凌辱"
+    - "作者场外背刺/续作毁人设"
+  yellow_flags:
+    - "时代滤镜福利（看胸看内裤/揩油）"
+    - "双标傲娇（对人娇对主傲）"
+    - "男闺蜜吊着/拆台"
+    - "伪纯爱党争"
+    - "候选女主与男配纠缠"
+    - "误认网友私密互动"
+    - "跨载体删减差异"
+  positive_signals:
+    - "纯爱双向唯一"
+    - "全员排他后宫"
+    - "男主果断不憋屈"
+    - "反派当场清算"
+
+# 社区防吞黑话 & Emoji 语义解码词典（整合规格书 + 贴吧 p/10554325013 实测黑话）
+slang_glossary:
+  - slang: ["内酷", "胖次", "🩲", "小内内"]
+    meaning: "内裤"
+  - slang: ["摸🐻", "揉🐻", "袭🐻", "看🐻", "大雷", "欧派"]
+    meaning: "摸胸/看胸/胸部接触"
+  - slang: ["摸辟谷", "拍辟谷", "屁股蛋", "🍑"]
+    meaning: "摸屁股/臀部接触"
+  - slang: ["勒🩲", "勒内酷"]
+    meaning: "拉扯勒紧内裤（性骚扰/猥亵动作）"
+  - slang: ["牛", "真搞牛", "擦边牛", "牛头人", "绿", "戴绿帽", "纯爱战神倒了", "苦主", "黄毛"]
+    meaning: "NTR / 出轨 / 绿帽 / 擦边越界剧情"
+  - slang: ["夫前目犯"]
+    meaning: "当着男主/丈夫面发生的 NTR 或凌辱羞辱情节"
+  - slang: ["代餐", "吃代餐", "替身", "替身文学", "白月光"]
+    meaning: "把男主或他人当作前任/心上人的情感替代品"
+  - slang: ["圆角女", "援助交际", "援交"]
+    meaning: "援交女 / 被包养交易身体"
+  - slang: ["神侍女孩", "神待少女"]
+    meaning: "离家出走以身体换取住宿的少女"
+  - slang: ["标子", "公交车", "rbq", "烂裤裆", "破鞋", "二手", "非处", "身经百战", "🐔"]
+    meaning: "女主混乱情史 / 多次非男主性经历 / 绿茶行为"
+  - slang: ["接盘", "接盘侠", "老实人"]
+    meaning: "男主接受有混乱情史或被他人玩弄后的女主"
+  - slang: ["龟男", "🐢", "沸羊羊", "舔狗", "圣母", "窝囊废"]
+    meaning: "男主软弱窝囊、被背叛或羞辱后选择忍让原谅"
+  - slang: ["送女", "推女", "共享", "送一血"]
+    meaning: "男主送女，或女主把第一次交给其他男性"
+  - slang: ["吃回头草", "吃毒草", "回流"]
+    meaning: "男主放弃正常好女友，重新回到曾伤害/背叛自己的毒草女主身边"
+  - slang: ["发病", "喂屎", "💩", "史", "赤石", "晚节不保", "放飞自我", "场外背刺", "作者画同人", "玉碎事件"]
+    meaning: "后期剧情崩坏、恶意喂屎、全员降智，或作者在 X/Fanbox/外传画出越界内容"
+  - slang: ["qj", "被轮", "yin趴"]
+    meaning: "强奸 / 轮奸 / 群交等极端恶性雷点"
+  - slang: ["擦边", "青年漫分级", "没画进去", "只差最后一步"]
+    meaning: "虽未画实质插入但已发生脱衣/共浴/抚摸等实质越界"
+  - slang: ["对人娇对主傲", "双标狗", "男闺蜜"]
+    meaning: "双标傲娇（对男主恶劣对他人顺从），或把男主当备胎男闺蜜吊着"
+  - slang: ["党争", "伪纯爱"]
+    meaning: "宣传纯爱但实际存在多角纠葛、情感摇摆或各自与他人亲密接触"
+
+# 文本切片与模型默认参数（优先 DeepSeek，同时支持无缝切换 Gemini）
+pipeline_defaults:
+  # 适配 DeepSeek 上下文与防“长文中间遗忘”的最优切片尺寸（中文约 22k~32k 字 ≈ 16k~24k tokens）
+  chunk_min_chars: 22000
+  chunk_max_chars: 32000
+  chunk_overlap_chars: 500
+  max_concurrency: 4
+  llm_provider: "deepseek"                # 可选: "deepseek" | "gemini"
+  web_search_backend: "ddgs"              # 可选: "ddgs" (免费零Key) | "tavily" | "bocha" | "gemini"
+  models:
+    deepseek:
+      text_audit: "deepseek-chat"         # 轨道一原子取证（固定系统提示命中上下文缓存，极低成本）
+      web_synth: "deepseek-chat"          # 轨道二搜索结果解码与核验
+      final_judge: "deepseek-chat"        # 综合裁决与防剧透摘要（可切换 deepseek-reasoner 深度审理）
+    gemini:
+      text_audit: "gemini-4-hydrogen"     # 可切换 gemini-3.5-flash-lite 降本
+      web_search: "gemini-4-hydrogen"     # 原生支持 google_search grounding
+      final_judge: "gemini-4-hydrogen"    # 高精度可切换 gemini-4-neon
+  web_search_communities:
+    - "百度贴吧（青梅竹马动漫吧、轻小说吧、后宫动漫吧）"
+    - "NGA 玩家社区"
+    - "知乎"
+    - "Bangumi 番组计划"
+    - "豆瓣"
+    - "X (Twitter) / Fanbox"
+  media_formats_to_verify:
+    - "动画版"
+    - "漫画原著"
+    - "轻小说 Web 版"
+    - "轻小说文库版"
+    - "游戏原作"
+    - "单行本外传与特典"
+    - "作者 X / Fanbox 场外创作"

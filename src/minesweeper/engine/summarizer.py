@@ -1,0 +1,112 @@
+"""全书感情线归宿 & 男女主双侧雷点总结合成器（严格折叠防剧透）。"""
+
+from __future__ import annotations
+
+from minesweeper.config import AppSettings
+from minesweeper.llm.client import BaseLLMClient
+from minesweeper.models import (
+    AuditReport,
+    CharacterLedger,
+    NovelSummaryDossier,
+    WebAuditResult,
+)
+
+_DOSSIER_SYSTEM_PROMPT = """你是一名毒舌但极其客观精准的「轻小说/后宫/恋爱作品感情线总评师」，服务于代入**男主视角**的纯爱/全员排他后宫读者。
+
+请根据给出的全书排雷取证明细、跨卷人物账本、末尾章节摘录与全网风评摘要，生成一份清晰直观的「结局归宿 & 男女主双侧雷点总结档案」：
+
+【核心编写铁律】
+1. **明确回答“男主最后和谁在一起了”**：
+   - 如果是全本扫描或有可靠联网结局信息，必须直白说清最终结局类型（单女主纯爱HE / 全员后宫HE / 开放式 / 党争胃疼 / BE烂尾）以及男主最终和哪位（或哪几位）女性在一起，以及感情线最终有没有烂尾/吃回头草。
+   - **严禁幻觉编造**：如果标注了 `is_partial_scan=true`（例如仅试扫了前 34 章），必须将 `is_partial_scan` 设为 `true`、`ending_type` 设为 `"未完结或未扫至结局"`，并在 `final_partner_summary` 中明确说明“仅扫描至当前进度，尚未到结局，以下为目前感情线主线倾向”，绝不猜测或脑补未扫描章节的结局！
+2. **男主视角（MC POV）红线一致**：
+   - **男主侧总结**：客观交代男主的性格、行动力与槽点——有无亲手送女、龟男窝囊、圣母原谅、抛弃忠诚好女友回流吃毒草；若男主行动力强、果断清算反派、不憋屈，也要如实写进 `strengths`。
+   - **逐位主要女性角色档案（`heroines`）**：
+     - 只列入重要女性角色（核心女主、候选后宫、前女友/重要女配，按戏份排序，最多 8 位，跳过纯路人）。
+     - **严禁把“女主对男主本人亲密、接吻、同床、撒娇、思念男主”写成雷点！** 读者代入男主视角，只关心该女角色是否与**除男主以外的对象**越界、脚踏两条船、拿男主当代餐、双标（对人娇对主傲）、隐瞒黑历史或背刺男主。
+     - 若某位女主在全书/当前进度中对男主排他、未与其他男性越界，大胆标为 `"纯爱排他"` 并在 `red_flags` 写空列表（或注明“未见实质雷点”），让读者一眼分辨“书里哪些女角色干净、哪些是毒雷”！
+3. **直白干练、拒绝官方废话**：每条雷点/亮点控制在 1 句话内，带关键事实或章节定位，让读者点开折叠区 10 秒看懂全书感情线与排雷全貌。
+"""
+
+
+class NovelDossierSynthesizer:
+    def __init__(self, settings: AppSettings, llm: BaseLLMClient) -> None:
+        self.settings = settings
+        self.llm = llm
+
+    def synthesize(
+        self,
+        report: AuditReport,
+        ledger: CharacterLedger | None = None,
+        ending_excerpt: str = "",
+        is_partial_scan: bool = False,
+        web_result: WebAuditResult | None = None,
+    ) -> NovelSummaryDossier:
+        sections: list[str] = [
+            f"作品名：《{report.work_title}》",
+            f"作者：{report.author_name or '未知'}",
+            f"当前扫描范围：{report.scanned_scope_note or '标准扫描'}",
+            f"是否为局部试扫（未到结局）：{'是 (is_partial_scan=true)' if is_partial_scan else '否（全本或联网总评）'}",
+            f"当前综合定级：{report.verdict_badge}（S={len(report.s_hits)}, A={len(report.a_hits)}, B={len(report.b_hits)}）",
+            "",
+        ]
+
+        if ledger and ledger.characters:
+            sections.append("【跨卷人物账本】")
+            for rec in list(ledger.characters.values())[:25]:
+                aliases = f"（别名:{'/'.join(rec.aliases[:3])}）" if rec.aliases else ""
+                partners = f" | 密切非男主:{','.join(rec.close_non_mc_partners[:3])}" if rec.close_non_mc_partners else ""
+                sections.append(
+                    f"- {rec.canonical_name}{aliases} [{rec.role_tier} / {rec.entity_species_gender}]{partners}"
+                )
+            if ledger.protagonist_tone_notes:
+                sections.append("【男主行动力/观感摘录】")
+                for n in ledger.protagonist_tone_notes[:10]:
+                    sections.append(f"- {n}")
+            sections.append("")
+
+        if report.s_hits:
+            sections.append("【S 级核心雷点取证】")
+            for h in report.s_hits[:20]:
+                sections.append(
+                    f"- [{h.rule_id}] ({h.chapter_or_ref}) 女方:{h.female_char or '-'} × 非男主:{h.non_mc_entity or '-'} => {h.detail_summary}"
+                )
+            sections.append("")
+
+        if report.a_hits:
+            sections.append("【A 级微毒/纠缠预警（精选前 20 条）】")
+            for h in report.a_hits[:20]:
+                extra = f" ({h.extra_note})" if h.extra_note else ""
+                sections.append(
+                    f"- [{h.rule_id}] ({h.chapter_or_ref}) 女方:{h.female_char or '-'} × 非男主:{h.non_mc_entity or '-'} => {h.detail_summary}{extra}"
+                )
+            sections.append("")
+
+        if web_result and (web_result.spoiler_free_web_summary or web_result.findings):
+            sections.append("【轨道二联网风评与结局情报】")
+            if web_result.spoiler_free_web_summary:
+                sections.append(web_result.spoiler_free_web_summary)
+            for wf in web_result.findings[:10]:
+                sections.append(f"- ({wf.media_scope}) {wf.decoded_summary}")
+            sections.append("")
+
+        if ending_excerpt.strip():
+            label = "【已扫描范围末尾章节摘录（仅用于确认当前感情线进展）】" if is_partial_scan else "【全书末尾/结局章节原文摘录（用于准确确认男主最后和谁在一起了）】"
+            sections.append(label)
+            sections.append(ending_excerpt[:6500])
+
+        user_prompt = "\n".join(sections)
+        dossier = self.llm.complete_json(
+            system_prompt=_DOSSIER_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            response_model=NovelSummaryDossier,
+            model_override=self.settings.model_judge,
+            temperature=0.15,
+            max_tokens=3072,
+        )
+        # 强制安全兜底：局部试扫绝不误标完结结局
+        if is_partial_scan:
+            dossier.is_partial_scan = True
+            if dossier.ending_type != "未完结或未扫至结局":
+                dossier.ending_type = "未完结或未扫至结局"
+        return dossier

@@ -1,0 +1,57 @@
+name: CI & Windows Release Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run unit tests
+        run: pytest -v
+
+  build-windows-exe:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package + desktop build tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[desktop]"
+      - name: Build Windows portable desktop app
+        run: pyinstaller --noconfirm --clean packaging/WorkMinesweeper.spec
+      - name: Archive portable zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\WorkMinesweeper\*" -DestinationPath "dist\WorkMinesweeper-win64.zip" -Force
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WorkMinesweeper-win64
+          path: dist/WorkMinesweeper-win64.zip
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/WorkMinesweeper-win64.zip
+          generate_release_notes: true
