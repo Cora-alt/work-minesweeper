@@ -117,3 +117,7 @@ minesweeper import-thread "tieba_thread.html" --source-name "贴吧排雷帖"
 ## 📄 License
 
 本项目采用 [MIT License](LICENSE) 开源，欢迎提 Issue、PR 与分享你的自定义口味预设规则模板！
+
+---
+
+> Built with ❤️ by **Cora-alt** & **Antigravity** (AI Pair Programmer).

@@ -30,6 +30,12 @@ st.set_page_config(
     layout="wide",
 )
 
+# 隐藏 Streamlit 默认右上角 Deploy 云部署提示按钮，保持纯本地原生软件观感
+st.markdown(
+    "<style>.stAppDeployButton, [data-testid='stAppDeployButton'] { display: none !important; }</style>",
+    unsafe_allow_html=True,
+)
+
 settings = load_settings()
 db = DatabaseManager(settings.db_path, settings.schema_path)
 repo = BlacklistRepository(db)
