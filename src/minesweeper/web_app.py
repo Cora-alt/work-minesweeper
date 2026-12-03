@@ -25,7 +25,7 @@ from minesweeper.user_settings import (
 )
 
 st.set_page_config(
-    page_title="作品 AI 排雷助手",
+    page_title="轻小说扫雷助手",
     page_icon="🛡️",
     layout="wide",
 )
@@ -202,7 +202,7 @@ def render_report_ui(report: AuditReport, markdown_text: str) -> None:
     )
 
 
-st.title("🛡️ 作品 AI 排雷助手 · Work Minesweeper")
+st.title("🛡️ 轻小说扫雷助手 · Work Minesweeper")
 st.caption(
     f"引擎：`{settings.llm_provider}` (`{settings.model_text}`) ｜ "
     f"联网搜索：`{settings.web_search_backend}` ｜ "
