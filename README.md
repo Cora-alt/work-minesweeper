@@ -66,7 +66,7 @@ flowchart TD
 需要 Python 3.11+：
 
 ```powershell
-git clone https://github.com/<your-username>/work-minesweeper.git
+git clone https://github.com/Cora-alt/work-minesweeper.git
 cd work-minesweeper
 
 python -m venv .venv
