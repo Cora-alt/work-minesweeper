@@ -33,6 +33,7 @@ from minesweeper.report.visuals import (
     render_html_report,
     render_leaderboard_html_page,
     render_spoiler_free_card_png,
+    split_b_highlights_and_observed,
 )
 from minesweeper.storage.blacklist_repo import BlacklistRepository
 from minesweeper.storage.database import DatabaseManager
@@ -181,11 +182,15 @@ def render_report_ui(report: AuditReport, markdown_text: str, key_prefix: str = 
                 )
                 picked_card = all_codex_cards[int(picked_idx)]
                 _st_html(build_single_character_spotlight_html(picked_card, max_chapter=metrics.max_chapter))
-                char_hits = [*picked_card.linked_s_hits, *picked_card.linked_a_hits, *picked_card.linked_b_hits]
-                if char_hits:
-                    st.markdown(f"##### 🔎 「{picked_card.name}」全部关联取证明细与原文段落（共 {len(char_hits)} 条）")
-                    _render_grouped_hits(char_hits, "该角色暂无直接关联取证。")
-                else:
+                picked_hl, picked_obs = split_b_highlights_and_observed(picked_card.linked_b_hits)
+                char_mine_hits = [*picked_card.linked_s_hits, *picked_card.linked_a_hits, *picked_obs]
+                if picked_hl:
+                    st.markdown(f"##### 💚 「{picked_card.name}」纯爱排他爽点 / 守身防线实证（共 {len(picked_hl)} 条 · 非雷点）")
+                    _render_grouped_hits(picked_hl, "")
+                if char_mine_hits:
+                    st.markdown(f"##### 🔎 「{picked_card.name}」关联雷点 / 观察取证明细（共 {len(char_mine_hits)} 条）")
+                    _render_grouped_hits(char_mine_hits, "该角色暂无直接关联取证。")
+                elif not picked_hl:
                     st.success(f"「{picked_card.name}」在当前已扫描范围内未直接命中 S / A / B 级雷点条目。")
         else:
             st.info("本次扫描暂未提取到结构化角色档案（纯简短黑名单或冷门空检）。")
@@ -230,16 +235,25 @@ def render_report_ui(report: AuditReport, markdown_text: str, key_prefix: str = 
             )
 
         st.divider()
+        b_highlights, b_observed = split_b_highlights_and_observed(report.b_hits)
+        if b_highlights:
+            st.markdown(f"#### 💚 纯爱排他爽点 / 守身防线实证（{len(b_highlights)} 条 · 正面亮点，绝非雷点）")
+            if spoiler_safe:
+                st.success(f"共检出 {len(b_highlights)} 条搭讪明确冷拒 / 禁非男主触碰 / 果断反杀爽点；关闭防剧透模式可查看原文实证。")
+            else:
+                _render_grouped_hits(b_highlights, "")
+            st.divider()
+
         c_iso, c_watch = st.columns([1.2, 1])
         with c_iso:
-            st.markdown(f"#### 🔵 B 级已化解 / 冷拒搭讪隔离记录（{len(report.b_hits)} 条 · 严格记 0 风险）")
-            if report.b_hits:
+            st.markdown(f"#### 🔵 B 级隔离观察 / 憋屈与孤证参考（{len(b_observed)} 条 · 不计入雷点雷达）")
+            if b_observed:
                 if spoiler_safe:
-                    st.info(f"共有 {len(report.b_hits)} 条已化解/冷拒记录（不计入六维雷点雷达）；关闭防剧透模式可查看明细。")
+                    st.info(f"共有 {len(b_observed)} 条隔离观察/憋屈或孤证参考（不计入六维雷点雷达）；关闭防剧透模式可查看明细。")
                 else:
-                    _render_grouped_hits(report.b_hits, "无 B 级隔离项。")
+                    _render_grouped_hits(b_observed, "无 B 级隔离观察项。")
             else:
-                st.caption("无 B 级隔离项。")
+                st.caption("无 B 级隔离观察项。")
 
         with c_watch:
             st.markdown(f"#### 🔍 跨卷重点监控人物对（{len(report.watchlist_pairs)} 组）")

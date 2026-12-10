@@ -497,7 +497,7 @@ def test_hero_overview_clickable_quote_cards_and_organic_radial_relation_graph()
     assert "绝对不能泄露到顶层的秘密原文台词。" in cards_direct
     assert "触发雷点的原文段落" in cards_direct
     assert "一档·被动走光" in cards_direct
-    assert "有效冷拒/反杀(B02)" in cards_direct
+    assert "纯爱排他爽点" in cards_direct
 
     cards_safe = build_radar_and_categories_html(report, spoiler_safe=True, auto_open_top=True)
     for secret in ("秘密女主甲", "神秘黄毛乙", "秘密原文台词"):
@@ -522,28 +522,81 @@ def test_hero_overview_clickable_quote_cards_and_organic_radial_relation_graph()
     assert "<svg" not in embedded
     assert 'src="data:image/svg+xml;base64,' in embedded
 
-    # 5. 零风险但含 B02 已冷拒记录的分类卡，也必须支持原地 <details> 点开直达原文！
+    # 5. 零风险但含 B02 冷拒/禁触碰/反杀记录的分类卡，应升级展示为正面「纯爱爽点」（不扣安全分、不叫 B 级雷点）且支持原地 <details> 展开！
     clean_b02_rep = AuditReport(
-        work_title="零雷点含B02直达样本",
+        work_title="零雷点含纯爱爽点直达样本",
         verdict="GREEN",
         verdict_badge="🟢 放心冲",
-        radar_counts={"S": 0, "A": 0, "B": 1},
+        radar_counts={"S": 0, "A": 0, "B": 2},
         b_hits=[
             RuleHit(
                 rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
                 severity="B",
-                spoiler_free_tag="单方面搭讪已冷拒/反杀",
+                spoiler_free_tag="单方面搭讪已冷拒 / 反杀",
                 source_track="track1_text",
                 chapter_or_ref="序章",
                 female_char="雏形",
                 non_mc_entity="西村",
                 detail_summary="男主一打席反杀删照。",
                 evidence_quote="他把照片删了。",
-            )
+                extra_note="女主遭非男主男性骚扰，已被果断反杀清算，零憋屈，不计 S 级。",
+            ),
+            RuleHit(
+                rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+                severity="B",
+                spoiler_free_tag="圣女禁触碰设定，无人越界",
+                source_track="track2_web",
+                chapter_or_ref="百度贴吧",
+                female_char="西恩",
+                non_mc_entity="",
+                detail_summary="女一西恩设定为禁止非男主触碰，无人越界。",
+            ),
         ],
     )
+    clean_metrics = analyze_report_visuals(clean_b02_rep)
+    assert clean_metrics.safety_score == 98  # 纯爱爽点绝不扣安全分！
+    hero_hl = build_hero_overview_html(clean_b02_rep, clean_metrics, spoiler_safe=False)
+    assert "纯爱爽点 / 防线实证：2" in hero_hl
+    assert "B 级观察参考" not in hero_hl
+
     b02_cards = build_radar_and_categories_html(clean_b02_rep, spoiler_safe=False)
-    assert "点开直达 1 条已冷拒/反杀记录" in b02_cards
+    assert "点开直达 2 条纯爱爽点（冷拒/禁触碰/反杀）" in b02_cards
+    assert "💚 纯爱爽点" in b02_cards
     assert "<details>" in b02_cards
     assert "他把照片删了。" in b02_cards
     assert "零风险 (0)" in b02_cards
+
+    # 6. 若同时存在「纯爱爽点」与「憋屈桥段（未当场反杀）」，两者必须严格区分，绝不把憋屈吹成爽点！
+    mixed_b_rep = AuditReport(
+        work_title="爽点与憋屈分离样本",
+        verdict="GREEN",
+        verdict_badge="🟢 放心冲",
+        radar_counts={"S": 0, "A": 0, "B": 2},
+        b_hits=[
+            RuleHit(
+                rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+                severity="B",
+                spoiler_free_tag="单方面搭讪已冷拒 / 反杀",
+                source_track="track1_text",
+                chapter_or_ref="第62章",
+                female_char="西恩",
+                non_mc_entity="受伤男子",
+                detail_summary="护卫举剑警告逼退伸手男子。",
+            ),
+            RuleHit(
+                rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+                severity="B",
+                spoiler_free_tag="口头羞辱 / 憋屈桥段（无身体越界·未当场反杀）",
+                source_track="track1_text",
+                chapter_or_ref="第90章",
+                female_char="奈尔",
+                non_mc_entity="图罗",
+                detail_summary="反派当众辱骂，女主哭跑，男主未当场反杀。",
+            ),
+        ],
+    )
+    mixed_hero = build_hero_overview_html(mixed_b_rep, spoiler_safe=False)
+    assert "纯爱爽点 / 防线实证：1" in mixed_hero
+    assert "B 级观察参考：1" in mixed_hero
+    mixed_cards = build_radar_and_categories_html(mixed_b_rep, spoiler_safe=False)
+    assert "1 条纯爱爽点 · 🔵 1 条观察记录" in mixed_cards

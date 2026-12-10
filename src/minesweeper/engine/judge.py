@@ -1950,6 +1950,37 @@ class RuleJudge:
                 positive_signals.append("男主行动力强 / 不憋屈")
             if any(k in joined_notes for k in ("清算", "反杀", "严惩", "收拾", "打脸")):
                 positive_signals.append("反派/骚扰者已被果断清算")
+
+        # 搭讪明确冷拒 / 女主禁非男主触碰 / 果断反杀属于正面纯爱排他爽点，绝不是雷点！
+        b_hl_hits = [
+            h
+            for h in b_hits
+            if h.rule_id == "B02_REJECTED_OR_COUNTERED_HARASS"
+            and not any(
+                neg
+                in f"{h.spoiler_free_tag} {h.detail_summary} {h.extra_note}".replace("零憋屈", "").replace("不憋屈", "")
+                for neg in (
+                    "憋屈桥段",
+                    "憋屈点",
+                    "未当场反杀",
+                    "尚未反杀",
+                    "未能反杀",
+                    "流泪逃回",
+                    "流泪跑回",
+                    "口头威胁",
+                    "恐吓未遂",
+                    "放狠话",
+                )
+            )
+        ]
+        b_obs_hits = [h for h in b_hits if h not in b_hl_hits]
+        if b_hl_hits:
+            hl_blob = " ".join(f"{h.spoiler_free_tag} {h.detail_summary}" for h in b_hl_hits)
+            if any(k in hl_blob for k in ("禁触碰", "不许被触碰", "无人越界", "明确拒绝", "严词冷拒", "冷拒", "都有男朋友", "举剑警告", "反射性后退")):
+                positive_signals.append("女主严守边界 / 搭讪冷拒或禁触碰")
+            if any(k in hl_blob for k in ("反杀", "打倒", "打跑", "逼退", "扇巴掌", "一巴掌", "删照", "清算")):
+                if "反派/骚扰者已被果断清算" not in positive_signals:
+                    positive_signals.append("骚扰挑衅当场拦阻反杀（零憋屈）")
         if not s_hits and not a_hits and not web_empty_only and (atomic_facts is not None or web_result is not None):
             positive_signals.append("未检出 S/A 级核心红线雷点")
 
@@ -1998,8 +2029,10 @@ class RuleJudge:
             )
         else:
             advice_parts.append("当前扫描范围内未触发 S 级与 A 级雷点，整体感情线与观感较为安全，可放心入坑。")
-        if b_hits:
-            advice_parts.append(f"另有 {len(b_hits)} 项 B 级隔离观察提示（纯配角背景 / 已被反杀 / 存疑孤证），不计入主警报。")
+        if b_hl_hits:
+            advice_parts.append(f"另检出 {len(b_hl_hits)} 处纯爱排他爽点（搭讪明确冷拒 / 禁触碰防线 / 果断反杀），属正面加分项、非雷点。")
+        if b_obs_hits:
+            advice_parts.append(f"另有 {len(b_obs_hits)} 项 B 级隔离观察提示（纯配角背景 / 憋屈桥段 / 存疑孤证），不计入主警报。")
 
         resolved_author = (
             author_name
