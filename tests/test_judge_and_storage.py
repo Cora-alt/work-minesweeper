@@ -953,6 +953,97 @@ def test_non_mc_flirt_seduction_is_s_strict_a02_and_non_sexual_family_divorce_fi
     assert rep_a02.a_hits[0].rule_id == "A02_DOUBLE_STANDARD_TSUNDERE"
 
 
+def test_b02_only_keeps_real_heroine_harass_counter_and_labels_uncountered_as_frustration() -> None:
+    """B02 严格收紧：无关决斗/箭雨/葬礼/前妻挽留/女配追男主被拒全清出；未当场反杀标为「憋屈桥段」；仅女主遭非男主男性骚扰拦阻才标「反杀」！"""
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    ledger = CharacterLedger(
+        work_title="B02精准测试",
+        characters={
+            "伯格": CharacterRecord(canonical_name="伯格", role_tier="mc", entity_species_gender="mc"),
+            "西恩": CharacterRecord(canonical_name="西恩", role_tier="core_heroine", entity_species_gender="female_human"),
+            "奈尔": CharacterRecord(canonical_name="奈尔", role_tier="core_heroine", entity_species_gender="female_human"),
+            "凯拉": CharacterRecord(canonical_name="凯拉", role_tier="side_female", entity_species_gender="female_human"),
+        },
+    )
+
+    facts = [
+        # 1. 无关剧情（全应清出 B02）
+        AtomicFact(
+            female_char="凯拉",
+            non_mc_entity="伯格",
+            entity_species_gender="mc",
+            category="harass_countered",
+            action_or_attitude="凯拉依偎在男主伯格身上，被伯格推开拒绝。",
+            chapter="第72章",
+        ),
+        AtomicFact(
+            female_char="西恩",
+            non_mc_entity="无",
+            category="harass_countered",
+            action_or_attitude="战场遭军队箭雨偷袭，护卫举盾护住圣女，仅战场危机。",
+            chapter="第115章",
+        ),
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="无",
+            category="harass_countered",
+            action_or_attitude="奈尔离婚后试图挽留伯格，被伯格冷静推开。",
+            chapter="第168章",
+        ),
+        AtomicFact(
+            female_char="西恩",
+            non_mc_entity="盖尔",
+            entity_species_gender="male_human",
+            category="harass_countered",
+            action_or_attitude="盖尔仅作为葬礼协助者与西恩正常对话，无任何越界接触，属正常社交，非雷点。",
+            chapter="第216章",
+        ),
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="迦利亚斯",
+            entity_species_gender="male_human",
+            category="harass_countered",
+            action_or_attitude="精灵剑士拔剑阻止男主带走妻子，与男主真剑决斗被男主打倒。",
+            chapter="第58章",
+        ),
+        # 2. 真正的女主遭非男主男性伸手骚扰被当场拦阻反杀 → 保留为「单方面搭讪已冷拒 / 反杀」
+        AtomicFact(
+            female_char="西恩",
+            non_mc_entity="受伤男子",
+            entity_species_gender="male_human",
+            category="harass_countered",
+            action_or_attitude="受伤男子伸手想触碰圣女，圣女后退，护卫当场举剑警告逼退，未发生实质接触。",
+            mc_countered_cleanly=True,
+            chapter="第62章",
+        ),
+        # 3. 遭反派当众辱骂、女主哭跑且男主未当场反杀 → 保留 B02 但必须如实标成「憋屈桥段」，绝不写“零憋屈反杀”！
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="图罗",
+            entity_species_gender="male_human",
+            category="harass_countered",
+            action_or_attitude="图罗下令团员当众辱骂奈尔，奈尔流泪逃回住处，男主未当场反杀。",
+            chapter="第90章",
+        ),
+    ]
+
+    rep = judge.judge(work_title="B02精准测试", atomic_facts=facts, ledger=ledger)
+    assert rep.verdict == "GREEN"
+    assert len(rep.s_hits) == 0
+    assert len(rep.a_hits) == 0
+    assert len(rep.b_hits) == 2
+
+    by_ch = {b.chapter_or_ref: b for b in rep.b_hits}
+    assert "单方面搭讪已冷拒" in by_ch["第62章"].spoiler_free_tag
+    assert "零憋屈" in by_ch["第62章"].extra_note
+    assert "憋屈桥段" in by_ch["第90章"].spoiler_free_tag
+    assert "未当场反杀" in by_ch["第90章"].spoiler_free_tag
+    assert "不标为「零憋屈反杀」" in by_ch["第90章"].extra_note
+
+
+
 
 
 

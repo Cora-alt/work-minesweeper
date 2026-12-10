@@ -914,6 +914,46 @@ def _ledger_marks_non_romantic_relation(
     return False
 
 
+_UNCOUNTERED_FRUSTRATION_MARKERS: tuple[str, ...] = (
+    "未当场反杀",
+    "未能反杀",
+    "尚未反杀",
+    "没有当场反杀",
+    "无法反驳",
+    "流泪逃回",
+    "流泪跑回",
+    "哭着逃回",
+    "哭着跑回",
+    "气得流泪",
+    "忍气吞声",
+    "未能还击",
+    "吃瘪",
+)
+
+_IRRELEVANT_HARASS_COUNTERED_MARKERS: tuple[str, ...] = (
+    "正常社交",
+    "非雷点",
+    "非猥亵",
+    "非性意味",
+    "战场危机",
+    "箭雨",
+    "真剑决斗",
+    "拔剑阻止男主",
+    "精灵传统",
+    "世界树养分仪式",
+    "传统压迫",
+    "合谋绑架男主",
+    "企图勾引男主",
+    "诱惑男主",
+    "机器人持重型武器",
+    "离婚后",
+    "试图挽留",
+    "单相思",
+    "商业",
+    "煽动",
+)
+
+
 def _is_non_sexual_combat_or_irrelevant(fact: AtomicFact, ledger: CharacterLedger | None = None) -> bool:
     """过滤纯奇幻战斗重伤（如鱼叉贯穿、魔法决斗战死）、非性原生家庭苛责、女主惩罚暴打男配、无第三者追夫离别等零性意味误报。"""
     text = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
@@ -1103,7 +1143,7 @@ class RuleJudge:
         is_public_exhibition = bool(public_exhibition_mode)
         combined_text_early = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
 
-        # 0A. 代入男主视角核心放行：女主与男主本人的私密亲密/擦边/发糖/念旧男主绝不是雷点；
+        # 0A. 代入男主视角核心放行：女主与男主本人的私密亲密/擦边/发糖/念旧男主/女配追男主被男主拒绝绝不是雷点或 B02 反杀！
         #     但若属于「上课时/当着全班大伙面公开做爱或露出」或「公开直播露出」，绝不因对象是男主而放行！
         if target_is_mc and not is_public_exhibition and fact.category in (
             "intimacy_boundary",
@@ -1113,6 +1153,7 @@ class RuleJudge:
             "coercion_humiliation",
             "ex_or_substitute",
             "cheating_ntr",
+            "harass_countered",
         ):
             return None
 
@@ -1121,6 +1162,7 @@ class RuleJudge:
             "intimacy_boundary",
             "visual_body_boundary",
             "candidate_entanglement",
+            "harass_countered",
         ):
             return None
 
@@ -1227,6 +1269,13 @@ class RuleJudge:
             if is_wingman_relay and not any(ak in combined_text_early for ak in ambiguous_kw):
                 return None
 
+        # 0D-1c. 严格清理误塞进 harass_countered 的无关剧情（女女阵营对峙、男主单挑决斗、精灵仪式、战场箭雨、葬礼正常社交等）
+        if fact.category == "harass_countered":
+            if target_is_female or fact.female_char.strip().lower() in _EMPTY_ENTITY_MARKERS:
+                return None
+            if any(k in combined_text_early for k in _IRRELEVANT_HARASS_COUNTERED_MARKERS):
+                return None
+
         # 0D-2. 确定性防误报与同性降级：对象同为女性（非伪娘/非男性，且必须存在明确的非男主女性对象，避免 ent='无' 误标女女百合）！
         #   - 纯日常闺蜜/无性意味女女打斗囚禁 → 直接放行；
         #   - 若含明显女女/百合向色情羞辱或旧情（如高跟鞋踩胸舔唇、百合侍奉、女女前任）→ 降级为 A05 同性提示，绝不按非男主男性越界判 S 级！
@@ -1317,7 +1366,7 @@ class RuleJudge:
             rule_id = "B01_SIDE_CHAR_DARK_PAST"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
             extra_notes.append("已按跨卷账本隔离为纯配角背景，不触发整书 S 级误杀。")
-        # 3. 防误杀规则 B：单方面搭讪/要挟反杀，或奇幻反派纯口头放狠话恐吓未遂（零实质身体越界、零屈服）→ B02
+        # 3. 防误杀规则 B：单方面搭讪/要挟反杀、憋屈未反杀口头挑衅、或奇幻反派纯口头恐吓未遂（零实质身体越界、零屈服）→ B02
         elif fact.category == "harass_countered" or (
             fact.category in ("coercion_humiliation", "abduction_harass")
             and not has_real_violation
@@ -1329,13 +1378,21 @@ class RuleJudge:
         ):
             rule_id = "B02_REJECTED_OR_COUNTERED_HARASS"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
-            if is_verbal_threat_only and not (fact.mc_countered_cleanly or has_clean_counter):
+            is_uncountered_frustration = any(k in combined_text for k in _UNCOUNTERED_FRUSTRATION_MARKERS)
+            if is_uncountered_frustration:
+                tag = "口头羞辱 / 憋屈桥段（无身体越界·未当场反杀）"
+                extra_notes.append(
+                    "仅言语挑衅/口头羞辱，未发生实质身体越界；但主角/女主未当场反杀打脸，属于剧情憋屈点，不标为「零憋屈反杀」。"
+                )
+            elif is_verbal_threat_only and not (fact.mc_countered_cleanly or has_clean_counter):
                 tag = "反派口头威胁 / 恐吓未遂（无实质身体越界）"
                 extra_notes.append(
                     "【奇幻打斗防误杀】仅出现反派口头放狠话/言语恐吓，未证实发生实质身体越界或女方屈服，不判 S 级红线；可点开原段核验后续结局。"
                 )
             else:
-                extra_notes.append("女主扇巴掌/明确冷拒或主角当场破局反杀清算（未发生实质身体越界或屈服），零憋屈，不计 S 级。")
+                extra_notes.append(
+                    "女主遭非男主男性搭讪/骚扰/威胁企图，已被当场拦阻冷拒或果断反杀清算（未发生实质身体越界或屈服），零憋屈，不计 S 级。"
+                )
         # 4. 精准保护规则 C：误认匿名网友/马甲（若实际对象是男主本人 → 明确标注绝非接盘、仅提示初期非男主不可）
         elif fact.category == "misidentified_chat":
             action_l = fact.action_or_attitude
