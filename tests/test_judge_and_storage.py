@@ -723,6 +723,10 @@ def test_honeytrap_fake_oral_and_classroom_public_exhibition_are_s_while_mc_femd
             "置户美森": CharacterRecord(
                 canonical_name="置户美森", role_tier="candidate_harem", entity_species_gender="female_human", aliases=["美森"]
             ),
+            # 模拟 LLM 写脏账本把两个男生错标成 female_human，也不得放跑美人计假装口交！
+            "天卖同学、标津同学": CharacterRecord(
+                canonical_name="天卖同学、标津同学", role_tier="named_male_rival", entity_species_gender="female_human"
+            ),
         },
     )
 
@@ -806,6 +810,148 @@ def test_honeytrap_fake_oral_and_classroom_public_exhibition_are_s_while_mc_femd
     assert all(h.rule_id == "S02_NON_MC_INTIMACY" for h in rep_pub.s_hits)
     assert all("公众场合露出" in h.spoiler_free_tag for h in rep_pub.s_hits)
     assert all("全班同学" in h.non_mc_entity for h in rep_pub.s_hits)
+
+
+def test_non_mc_flirt_seduction_is_s_strict_a02_and_non_sexual_family_divorce_filtered() -> None:
+    """女主对非男主调情式诱惑/美人计一律 S02；对人娇对主傲仅抓『对主差+对非男主男撒娇』；原生家庭踩脚/女主暴打男配/无第三者离别/导师传话全放行！"""
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. 女主对非男主男性调情式诱惑/美人计套情报（即便被误归 harass_countered 且未碰触）→ 一律顶格 S02！
+    f_flirt_bait = AtomicFact(
+        female_char="特工女主",
+        non_mc_entity="敌方少爷",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="harass_countered",
+        suggested_rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+        action_or_attitude="特工女主为套取情报，主动对敌方少爷施展美人计，以调情式诱惑和抛媚眼挑逗对方，最终套话成功后脱身未发生身体接触。",
+        chapter="第12章",
+    )
+    rep_flirt = judge.judge(work_title="美人计调情诱惑测试", atomic_facts=[f_flirt_bait])
+    assert rep_flirt.verdict == "RED"
+    assert len(rep_flirt.s_hits) == 1
+    assert len(rep_flirt.b_hits) == 0
+    assert rep_flirt.s_hits[0].rule_id == "S02_NON_MC_INTIMACY"
+    assert "调情式诱惑" in rep_flirt.s_hits[0].spoiler_free_tag
+
+    # 2. A02 对人娇对主傲严格校验：过滤女女吃醋/爱慕男主/反向纯爱排他；保留真·对主冷淡且对非男主男性撒娇脸红！
+    ledger_wives = CharacterLedger(
+        work_title="跨物种妻子测试",
+        characters={
+            "伯格": CharacterRecord(canonical_name="伯格", role_tier="mc", entity_species_gender="mc"),
+            "奈尔": CharacterRecord(
+                canonical_name="奈尔",
+                role_tier="core_heroine",
+                entity_species_gender="female_human",
+                close_non_mc_partners=["吉登（哥哥，非暧昧）"],
+            ),
+            "西恩": CharacterRecord(
+                canonical_name="西恩",
+                role_tier="core_heroine",
+                entity_species_gender="female_human",
+                close_non_mc_partners=["盖尔（导师关系，非暧昧）"],
+            ),
+            "凯拉": CharacterRecord(canonical_name="凯拉", role_tier="side_female", entity_species_gender="female_human"),
+            "利亚": CharacterRecord(canonical_name="利亚", role_tier="antagonist", entity_species_gender="female_human"),
+            "吉登": CharacterRecord(canonical_name="吉登", role_tier="named_male_rival", entity_species_gender="male_human"),
+            "盖尔": CharacterRecord(canonical_name="盖尔", role_tier="named_male_rival", entity_species_gender="male_human"),
+        },
+    )
+
+    false_facts = [
+        # 哥哥餐桌踩脚、骂母亲之死（原生家庭非性苛责）
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="吉登",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="coercion_humiliation",
+            suggested_rule_id="S04_COERCION_MOLESTATION",
+            action_or_attitude="吉登在餐桌下用鞋跟狠狠踩奈尔的脚，逼迫她继续进食，以母亲之死羞辱她。",
+            chapter="第18章",
+        ),
+        # 女主命士兵暴打吟游诗人砸竖琴（明确非性猥亵）
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="吟游诗人",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="coercion_humiliation",
+            suggested_rule_id="S04_COERCION_MOLESTATION",
+            action_or_attitude="奈尔命士兵将吟游诗人绑架殴打并砸碎其竖琴，属对非男主男性的暴力胁迫，非性猥亵。",
+            chapter="第181章",
+        ),
+        # 追夫火葬场中无第三者介入，男主以为妻子不想过下去而准备和平离别
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="无",
+            entity_species_gender="mc",
+            female_role_hint="core_heroine",
+            category="mc_collapse",
+            suggested_rule_id="S06_MC_SIMP_OR_GIVE_AWAY",
+            action_or_attitude="男主偷听到妻子们希望废除一夫多妻制后，内心决定放手让其中一人离开、独自准备离别。",
+            chapter="第143章",
+        ),
+        # 女女吃醋/面对王女客气/反向纯爱排他/爱慕男主日记 → 全都不是 A02 对人娇对主傲
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="凯拉",
+            entity_species_gender="female_human",
+            female_role_hint="core_heroine",
+            category="attitude_double_standard",
+            action_or_attitude="奈尔对凯拉（兔人族女性）主动触碰男主表现出强烈嫉妒和敌意，对男主亲近依赖。",
+            chapter="第69章",
+        ),
+        AtomicFact(
+            female_char="奈尔",
+            non_mc_entity="利亚",
+            entity_species_gender="female_human",
+            female_role_hint="core_heroine",
+            category="attitude_double_standard",
+            action_or_attitude="奈尔对王女利亚的挑衅没有反抗显得顺从，与对男主的亲密态度形成对比。",
+            chapter="第143章",
+        ),
+        AtomicFact(
+            female_char="早坂茜",
+            non_mc_entity="男学生们",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="attitude_double_standard",
+            action_or_attitude="早坂茜对男主撒娇倒贴，对其他男学生极度厌恶，属反向双标。",
+            chapter="第10话",
+        ),
+        # 非暧昧导师替圣女向男主传话表达思念 → 不是 A03 男女配暧昧纠缠
+        AtomicFact(
+            female_char="西恩",
+            non_mc_entity="盖尔",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="candidate_entanglement",
+            action_or_attitude="盖尔向男主转述圣女一直想念他、为他流泪自责，替圣女辩解。",
+            chapter="第113章",
+        ),
+    ]
+    rep_clean = judge.judge(work_title="高避雷纯爱书测试", atomic_facts=false_facts, ledger=ledger_wives)
+    assert rep_clean.verdict == "GREEN"
+    assert len(rep_clean.s_hits) == 0
+    assert len(rep_clean.a_hits) == 0
+
+    # 3. 真正的 A02 对人娇对主傲（对男主冷脸态度差 + 对非男主男性撒娇脸红）→ 依然精准捕获！
+    f_real_a02 = AtomicFact(
+        female_char="双标女主",
+        non_mc_entity="帅哥学长",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="attitude_double_standard",
+        action_or_attitude="双标女主平时对男主冷脸嫌弃、态度恶劣，却在帅哥学长面前满脸通红主动撒娇讨好、刻意摆出没有男友的态度。",
+        chapter="第6话",
+    )
+    rep_a02 = judge.judge(work_title="真对人娇对主傲测试", atomic_facts=[f_real_a02])
+    assert rep_a02.verdict == "YELLOW"
+    assert len(rep_a02.a_hits) == 1
+    assert rep_a02.a_hits[0].rule_id == "A02_DOUBLE_STANDARD_TSUNDERE"
+
 
 
 

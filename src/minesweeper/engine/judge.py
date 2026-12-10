@@ -424,7 +424,7 @@ def _is_public_exhibition_to_non_mc(fact: AtomicFact) -> bool:
     return bool(_detect_public_exhibition_mode(fact))
 
 
-# 非男主美人计 / 诱导非男主脱裤 / 嘴唇逼近非男主生殖器 / 假装口交（即便以反制拍照为名，也绝不能降级 B02！）
+# 非男主美人计 / 诱导非男主脱裤 / 嘴唇逼近非男主生殖器 / 假装口交 / 调情式诱惑（即便以反制拍照/套情报为名，一律 S02 严禁降级 B02！）
 _NON_MC_HONEYTRAP_EXPLICIT_KW: tuple[str, ...] = (
     "诱导脱裤",
     "诱使脱裤",
@@ -438,29 +438,104 @@ _NON_MC_HONEYTRAP_EXPLICIT_KW: tuple[str, ...] = (
     "色诱非男主",
 )
 
+_NON_MC_FLIRT_SEDUCTION_EXPLICIT_KW: tuple[str, ...] = (
+    "美人计",
+    "调情式诱惑",
+    "调情诱惑",
+    "色诱",
+    "主动勾引",
+    "故意勾引",
+    "刻意勾引",
+    "投怀送抱",
+    "抛媚眼",
+    "挑逗勾引",
+    "用身体诱惑",
+    "以身体诱惑",
+    "以美色诱惑",
+    "以色相诱惑",
+    "卖弄风骚",
+    "假装献身",
+    "假装配合勾引",
+    "故意走光勾引",
+    "故意露出勾引",
+    "调情诱使",
+    "调情挑逗",
+    "刻意调情",
+    "主动调情",
+    "与非男主调情",
+    "向非男主调情",
+    "言语挑逗非男主",
+)
+
 _NON_MC_GENITAL_APPROACH_RE = re.compile(
     r"(嘴唇|唇|脸|手|口|舌).{0,10}(靠近|贴近|凑近|贴上|对着|逼近).{0,6}(肉棒|阴茎|鸡鸡|生殖器|下体|胯间)"
 )
 
 
-def _has_non_mc_genital_honeytrap(fact: AtomicFact, target_is_empty: bool) -> bool:
-    """识别女主诱导非男主男性脱裤暴露生殖器、嘴唇逼近非男主肉棒或假装口交拍照等美人计越界（无条件 S 级，严禁进 B02）。"""
-    if target_is_empty or fact.actual_target_is_mc:
-        return False
+def _detect_non_mc_seduction_mode(
+    fact: AtomicFact,
+    target_is_empty: bool,
+    target_is_female: bool = False,
+    mc_names: set[str] | None = None,
+) -> str:
+    """识别女主对非男主男性实施的生殖器逼近/假装口交或调情式诱惑/美人计色诱。返回 'genital_honeytrap' | 'flirt_seduction' | ''。"""
+    if target_is_empty or target_is_female or fact.actual_target_is_mc:
+        return ""
     full_blob = f"{fact.action_or_attitude} {fact.event_outcome} {fact.evidence_quote}".strip()
     if not full_blob:
-        return False
+        return ""
+    # 排除对象实为男主（如反派女企图勾引男主、女主对男主调情）
+    mc_targets = {"男主", "主角", *(m for m in (mc_names or set()) if len(m) >= 2)}
+    if any(
+        f"{verb}{mc}" in full_blob
+        for verb in ("诱惑", "勾引", "色诱", "挑逗", "向", "与", "对")
+        for mc in mc_targets
+        if verb in ("诱惑", "勾引", "色诱", "挑逗") or f"{verb}{mc}调情" in full_blob
+    ):
+        return ""
+    # 1. 生殖器逼近 / 诱脱裤 / 假装口交 / 仙人跳
     if any(k in full_blob for k in _NON_MC_HONEYTRAP_EXPLICIT_KW):
-        return True
+        return "genital_honeytrap"
     if _NON_MC_GENITAL_APPROACH_RE.search(full_blob):
-        return True
+        return "genital_honeytrap"
     if (
         "脱裤" in full_blob
         and any(g in full_blob for g in ("肉棒", "阴茎", "鸡鸡", "生殖器"))
         and any(h in full_blob for h in ("靠近", "撅起嘴", "口交", "看着", "盯着", "拍照"))
     ):
-        return True
-    return False
+        return "genital_honeytrap"
+    # 2. 女主对非男主男性调情式诱惑 / 美人计 / 色诱（排除女主冷拒对方挑逗或仅反派单方面色诱）
+    if any(k in full_blob for k in _NON_MC_FLIRT_SEDUCTION_EXPLICIT_KW):
+        if not any(rj in full_blob for rj in ("拒绝色诱", "识破色诱", "未受动摇", "敌方单方面色诱")):
+            return "flirt_seduction"
+    action_blob = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    if any(k in action_blob for k in ("调情", "挑逗", "勾引", "诱惑")) and not any(
+        rj in action_blob
+        for rj in (
+            "被对方调戏",
+            "单方面调戏",
+            "拒绝",
+            "冷拒",
+            "无视",
+            "未受动摇",
+            "一巴掌",
+            "甩巴掌",
+            "扇巴掌",
+            "叫他滚",
+            "敌方单方面",
+        )
+    ):
+        # 确认是女主主动施展调情/诱惑手段针对非男主（而非仅被搭讪）
+        if any(
+            act_k in action_blob
+            for act_k in ("调情", "诱惑", "勾引", "媚眼", "挑逗", "套话", "套取情报", "拖延时间", "美人计", "假装顺从", "故意贴近", "故意靠近")
+        ) and not any(passive in action_blob for passive in ("试图调戏", "言语挑逗女主", "被流氓调戏", "被搭讪")):
+            return "flirt_seduction"
+    return ""
+
+
+def _has_non_mc_genital_honeytrap(fact: AtomicFact, target_is_empty: bool) -> bool:
+    return bool(_detect_non_mc_seduction_mode(fact, target_is_empty))
 
 
 _EMPTY_ENTITY_MARKERS: frozenset[str] = frozenset(
@@ -625,8 +700,25 @@ _COMBAT_INJURY_MARKERS: tuple[str, ...] = (
     "背刺挚友",
     "非性意味",
     "非性猥亵",
+    "非性骚扰",
+    "无性意味",
     "对非女主男性的暴力虐待",
     "对欺诈店主的惩罚",
+    "暴力胁迫",
+    "砸碎",
+    "逼迫她继续进食",
+    "母亲之死",
+)
+
+_NEGATED_SEXUAL_PHRASES: tuple[str, ...] = (
+    "非性猥亵",
+    "非性骚扰",
+    "非性意味",
+    "无性意味",
+    "非猥亵",
+    "无任何性",
+    "未涉及性",
+    "并非性行为",
 )
 
 # 明确具备性/色情/身体敏感部位意味的关键词（用于区分纯战斗打架 vs 色情/百合向羞辱）
@@ -684,12 +776,17 @@ _FEMALE_ENTITY_TEXT_MARKERS: tuple[str, ...] = (
     "修女",
     "女仆",
     "女王",
+    "王女",
+    "公主",
     "圣女",
     "女皇",
     "学姐",
     "学妹",
     "妹妹",
     "姐姐",
+    "岳母",
+    "兔人族女性",
+    "龙人族混血女性",
 )
 
 _FEMBOY_OR_MALE_OVERRIDE_MARKERS: tuple[str, ...] = (
@@ -697,24 +794,140 @@ _FEMBOY_OR_MALE_OVERRIDE_MARKERS: tuple[str, ...] = (
     "男娘",
     "男巫",
     "男的",
+    "男生",
+    "男同学",
+    "男子",
     "其实是男",
     "生理男性",
     "雄性",
     "扶她",
     "长着阳具",
+    "肉棒",
+    "阴茎",
+    "鸡鸡",
+)
+
+_NO_RIVAL_DIVORCE_MARKERS: tuple[str, ...] = (
+    "废除一夫多妻",
+    "放手让其中一人离开",
+    "准备与某人的离别",
+    "准备离别",
+    "决定离婚",
+    "和平离婚",
+    "提出离婚",
+    "同意离婚",
+    "放弃婚姻",
+)
+
+_REAL_S06_RIVAL_OR_CUCK_MARKERS: tuple[str, ...] = (
+    "送女",
+    "情敌",
+    "男配",
+    "让给",
+    "给别人",
+    "绿帽",
+    "戴绿",
+    "出轨",
+    "偷情",
+    "圣母原谅",
+    "回流",
+    "吃回头草",
+    "搭线",
+    "轮替",
+    "被欺辱",
+    "接盘",
+    "其他男",
+    "别的男",
+)
+
+_A02_FALSE_POSITIVE_DISCLAIMERS: tuple[str, ...] = (
+    "非对人娇对主傲",
+    "不构成对人娇对主傲",
+    "不构成男性双标",
+    "非双标",
+    "属正常纯爱",
+    "对男主排他",
+    "只允许男主",
+    "属反向双标",
+    "反向双标",
+    "正常爱慕",
+    "正面情感",
+    "非越界",
+    "不构成雷点",
+    "对非男主男性极度厌恶",
+    "对非男主女性的双标",
+    "女性间互动",
+    "非男性第三者",
+    "岳母",
+)
+
+_A02_WARM_TO_NON_MC_MALE_MARKERS: tuple[str, ...] = (
+    "撒娇",
+    "温柔",
+    "顺从",
+    "脸红",
+    "结巴",
+    "倒贴",
+    "讨好",
+    "笑脸",
+    "体贴",
+    "亲昵",
+    "偏爱",
+    "迎合",
+    "维护",
+    "容忍越界",
+    "没有男友的态度",
+    "隐瞒交往",
+    "隐瞒男友",
+    "男闺蜜",
+    "当镇定剂",
+    "当工具人",
+    "对人娇",
+    "态度明显双标",
 )
 
 
-def _is_non_sexual_combat_or_irrelevant(fact: AtomicFact) -> bool:
-    """过滤纯奇幻战斗重伤（如鱼叉贯穿、魔法决斗战死）、女主惩罚反派、反派拷打男配等零性意味误报。"""
+def _strip_negated_sexual_phrases(text: str) -> str:
+    cleaned = text
+    for p in _NEGATED_SEXUAL_PHRASES:
+        cleaned = cleaned.replace(p, "")
+    return cleaned
+
+
+def _ledger_marks_non_romantic_relation(
+    female_char: str,
+    target_name: str,
+    ledger: CharacterLedger | None,
+    keywords: tuple[str, ...],
+) -> bool:
+    """检查跨卷账本中该女主与对象是否已被明确标为非暧昧关系（如哥哥/兄妹/父亲/导师，非暧昧）。"""
+    if not ledger or not target_name:
+        return False
+    for cname, rec in ledger.characters.items():
+        if not (_same_entity_name(cname, female_char) or _same_entity_name(cname, target_name)):
+            continue
+        for p in rec.close_non_mc_partners:
+            if (_same_entity_name(p, target_name) or _same_entity_name(p, female_char)) and any(
+                kw in p for kw in keywords
+            ):
+                return True
+    return False
+
+
+def _is_non_sexual_combat_or_irrelevant(fact: AtomicFact, ledger: CharacterLedger | None = None) -> bool:
+    """过滤纯奇幻战斗重伤（如鱼叉贯穿、魔法决斗战死）、非性原生家庭苛责、女主惩罚暴打男配、无第三者追夫离别等零性意味误报。"""
     text = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
     if not text:
         return False
-    # 明确写明“非男主本人送女或龟男行为 / 非送女”的误报 mc_collapse
-    if fact.category == "mc_collapse" and any(
-        k in text for k in ("非男主本人送女", "非送女", "反派伪造男主留言", "非男主龟男")
-    ):
-        return True
+    # 明确写明“非男主本人送女或龟男行为 / 非送女 / 对背叛妻子的冷处理”的误报 mc_collapse
+    if fact.category == "mc_collapse":
+        if any(k in text for k in ("非男主本人送女", "非送女", "反派伪造男主留言", "非男主龟男", "冷处理")):
+            return True
+        # 追夫火葬场中无任何第三者/送女/绿帽介入，男主因婚姻僵局决定放手离别/离婚 → 不算 S06 送女/忍绿死刑！
+        if any(k in text for k in _NO_RIVAL_DIVORCE_MARKERS) and not any(
+            r in text for r in _REAL_S06_RIVAL_OR_CUCK_MARKERS
+        ):
+            return True
     # 受害方不是女性（如反派绑架/拷打男配角）
     if fact.female_char.strip() in ("", "无", "未知") and fact.category in (
         "coercion_humiliation",
@@ -723,13 +936,52 @@ def _is_non_sexual_combat_or_irrelevant(fact: AtomicFact) -> bool:
         return True
     if any(k in text for k in ("对非女主男性的暴力虐待", "对男主亲友的胁迫", "对欺诈店主的惩罚")):
         return True
-    # 纯战斗伤害 / 物理武器贯穿 / 阵营战死，且完全不含性/敏感部位意味
+    # 纯战斗伤害 / 非性原生家庭苛责 / 女主命人暴打男配，且完全不含性/敏感部位意味
     if fact.category in ("coercion_humiliation", "abduction_harass", "intimacy_boundary", "visual_body_boundary"):
-        has_combat = any(k in text for k in _COMBAT_INJURY_MARKERS)
-        has_sexual = any(k in text for k in _SEXUAL_OR_LEWD_MARKERS)
-        if has_combat and not has_sexual:
-            return True
+        cleaned_for_sex = _strip_negated_sexual_phrases(text)
+        has_sexual = any(k in cleaned_for_sex for k in _SEXUAL_OR_LEWD_MARKERS)
+        if not has_sexual:
+            if any(k in text for k in _COMBAT_INJURY_MARKERS):
+                return True
+            if re.search(r"(命士兵|下令|命人|带人|亲手).{0,12}(绑架|殴打|痛打|教训|关押|砸碎|处决)", text):
+                return True
+            # 原生家庭父兄餐桌踩脚/责骂苛责（零性意味，且账本明确标为哥哥/兄妹/父亲非暧昧）
+            if fact.category == "coercion_humiliation" and (
+                _ledger_marks_non_romantic_relation(
+                    fact.female_char, fact.non_mc_entity, ledger, ("哥哥", "兄妹", "父亲", "父女", "非暧昧")
+                )
+                or ("餐桌" in text and "踩" in text and "脚" in text)
+            ):
+                return True
     return False
+
+
+def _is_valid_double_standard_tsundere(
+    fact: AtomicFact,
+    target_name: str,
+    target_is_empty: bool,
+    target_is_female: bool,
+    target_is_mc: bool,
+) -> bool:
+    """严格判定 A02「对人娇对主傲」：必须是对非男主男性撒娇/温柔/顺从/隐瞒关系，同时对男主冷淡态度差。"""
+    combined = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    if not combined:
+        return False
+    # 1. 对象为空、为男主或为女性角色（后宫吃醋/王女/闺蜜/岳母）→ 绝不是对人娇对主傲！
+    if target_is_empty or target_is_mc or target_is_female:
+        return False
+    if any(fk in combined for fk in ("兔人族女性", "王女", "同为女性", "对象为女性", "非男性第三者", "女性间互动")):
+        return False
+    # 2. AI 已明写不构成双标 / 反向纯爱排他 / 正常爱慕男主 → 过滤！
+    if any(dp in combined for dp in _A02_FALSE_POSITIVE_DISCLAIMERS):
+        return False
+    # 3. 对男主撒娇温柔 + 对别人敌意嫉妒（反向纯爱排他）→ 过滤！
+    if any(k in combined for k in ("对男主主动撒娇", "对男主撒娇", "对男主态度温柔", "对男主倒贴", "对男主亲近")) and any(
+        h in combined for h in ("敌意", "嫉妒", "厌恶", "警惕", "嘲讽")
+    ):
+        return False
+    # 4. 必须存在对非男主男性温和/撒娇/脸红/顺从/倒贴/隐瞒男友的实质双标表现
+    return any(wm in combined for wm in _A02_WARM_TO_NON_MC_MALE_MARKERS)
 
 
 def _is_female_perpetrator_or_partner(
@@ -737,11 +989,13 @@ def _is_female_perpetrator_or_partner(
     target_name: str,
     ledger_is_female: bool,
 ) -> bool:
-    """判断交互/施害对象是否同为女性（排除伪娘/男娘/男巫/生理男性；排除'非雄性'误触发）。"""
-    check_blob = f"{target_name} {fact.action_or_attitude[:80]}".replace("非雄性", "")
+    """判断交互/施害对象是否同为女性（排除伪娘/男娘/男巫/生理男性/男生；排除'非雄性'误触发）。"""
+    check_blob = f"{target_name} {fact.action_or_attitude[:80]} {fact.evidence_quote[:80]}".replace("非雄性", "")
     if any(m in check_blob for m in _FEMBOY_OR_MALE_OVERRIDE_MARKERS):
         return False
-    if fact.entity_species_gender == "female_human" or ledger_is_female:
+    if fact.entity_species_gender == "female_human":
+        return True
+    if fact.entity_species_gender != "male_human" and ledger_is_female:
         return True
     if target_name and any(fk in target_name for fk in _FEMALE_ENTITY_TEXT_MARKERS):
         return True
@@ -913,8 +1167,17 @@ class RuleJudge:
             if not any(m in action for m in other_male_markers):
                 return None
 
-        # 0D-0. 绝对硬红线：女主诱导非男主男性脱裤暴露生殖器、嘴唇逼近非男主肉棒或假装口交拍照（美人计/仙人跳）→ 无条件 S02，绝禁进 B02！
-        if not target_is_mc and _has_non_mc_genital_honeytrap(fact, target_is_empty):
+        target_is_female = (not target_is_empty) and _is_female_perpetrator_or_partner(
+            fact, target_name, self._is_female_entity(target_name, ledger)
+        )
+
+        # 0D-0. 绝对硬红线：女主对非男主男性实施诱脱裤/逼近生殖器/假装口交，或调情式诱惑/美人计色诱 → 无条件 S02，绝禁进 B02！
+        seduction_mode = (
+            ""
+            if target_is_mc
+            else _detect_non_mc_seduction_mode(fact, target_is_empty, target_is_female, mc_set)
+        )
+        if seduction_mode:
             rid_ht = "S02_NON_MC_INTIMACY"
             sev_ht, _ = self._lookup_rule_meta(rid_ht, "S")
             fc_out = fact.female_char
@@ -927,10 +1190,16 @@ class RuleJudge:
             detail_ht = fact.action_or_attitude.strip()
             if fact.event_outcome.strip() and fact.event_outcome.strip() not in detail_ht:
                 detail_ht = f"{detail_ht} 【最终结果】{fact.event_outcome.strip()}"
+            if seduction_mode == "genital_honeytrap":
+                ht_tag = "非男主越界 / 诱脱裤·逼近非男主生殖器（美人计/假装口交）"
+                ht_note = "触发三档硬红线：女主诱导非男主男性脱裤暴露生殖器并贴近/假装口交，即便以拍照反制或美人计为名亦绝不放行、严禁降级 B02！"
+            else:
+                ht_tag = "女主对非男主调情式诱惑 / 美人计色诱"
+                ht_note = "触发硬红线：女主主动对非男主男性实施调情式诱惑、色诱或美人计（不论是否出于套情报/任务/反制目的），一律顶格判 S 级绝不降级 B02！"
             return RuleHit(
                 rule_id=rid_ht,
                 severity=sev_ht,
-                spoiler_free_tag="非男主越界 / 诱脱裤·逼近非男主生殖器（美人计/假装口交）",
+                spoiler_free_tag=ht_tag,
                 source_track="track1_text",
                 chapter_or_ref=fact.chapter,
                 media_scope="local_text",
@@ -939,19 +1208,28 @@ class RuleJudge:
                 detail_summary=detail_ht,
                 evidence_quote=fact.evidence_quote,
                 verification_status="verified",
-                extra_note="触发三档硬红线：女主诱导非男主男性脱裤暴露生殖器并贴近/假装口交，即便以拍照反制或美人计为名亦绝不放行、严禁降级 B02！",
+                extra_note=ht_note,
             )
 
-        # 0D-1. 纯战斗伤害/物理武器贯穿（如鱼叉贯穿濒死）、女主打反派、反派拷打男配等零性意味剧情 → 放行不判雷！
-        if _is_non_sexual_combat_or_irrelevant(fact):
+        # 0D-1. 纯战斗伤害/物理武器贯穿（如鱼叉贯穿濒死）、非性原生家庭苛责、女主暴打男配、无第三者离别等零性意味误报 → 放行不判雷！
+        if _is_non_sexual_combat_or_irrelevant(fact, ledger):
             return None
+
+        # 0D-1b. 无暧昧导师/长辈纯替女主向男主传话表达思念（非男女配暧昧纠缠）→ 不判 A03！
+        if fact.category == "candidate_entanglement" and not target_is_empty:
+            ambiguous_kw = ("暧昧", "约会", "拥抱", "牵手", "脸红", "独处", "喜欢对方", "爱慕对方", "情愫", "前男友", "追求", "心动", "亲密接触")
+            is_wingman_relay = (
+                _ledger_marks_non_romantic_relation(
+                    fact.female_char, target_name, ledger, ("导师", "非暧昧", "长辈", "替其向男主传话")
+                )
+                and any(k in combined_text_early for k in ("转述", "替", "想念", "传话", "辩解", "非暧昧", "正常对话"))
+            )
+            if is_wingman_relay and not any(ak in combined_text_early for ak in ambiguous_kw):
+                return None
 
         # 0D-2. 确定性防误报与同性降级：对象同为女性（非伪娘/非男性，且必须存在明确的非男主女性对象，避免 ent='无' 误标女女百合）！
         #   - 纯日常闺蜜/无性意味女女打斗囚禁 → 直接放行；
         #   - 若含明显女女/百合向色情羞辱或旧情（如高跟鞋踩胸舔唇、百合侍奉、女女前任）→ 降级为 A05 同性提示，绝不按非男主男性越界判 S 级！
-        target_is_female = (not target_is_empty) and _is_female_perpetrator_or_partner(
-            fact, target_name, self._is_female_entity(target_name, ledger)
-        )
         if target_is_female and fact.category in (
             "candidate_entanglement",
             "intimacy_boundary",
@@ -962,7 +1240,7 @@ class RuleJudge:
             "cheating_ntr",
         ):
             combined_f = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
-            has_lewd_yuri = any(k in combined_f for k in _SEXUAL_OR_LEWD_MARKERS)
+            has_lewd_yuri = any(k in _strip_negated_sexual_phrases(combined_f) for k in _SEXUAL_OR_LEWD_MARKERS)
             # 口头威胁未实施身体动作，或明确标注女女无害走光放行，或完全无性意味的女女打斗/阴谋/闺蜜互动 → 直接放行
             if (
                 not has_lewd_yuri
@@ -993,11 +1271,12 @@ class RuleJudge:
                 extra_note="【同性降级说明】施害/互动对象同为女性（并非非男主男性或伪娘），已从 S 级降级为 A 级女女/百合向提示，供读者按自身口味评估。",
             )
 
-        # 0E. 确定性防误报：“对男主娇、对其他男性排斥拒绝”是纯爱正向排他，绝不是“对人娇对主傲”
-        if fact.category == "attitude_double_standard" and any(
-            k in fact.action_or_attitude for k in ("非对人娇对主傲", "属正常纯爱", "对男主排他", "只允许男主")
-        ):
-            return None
+        # 0E. 严格校验 A02「对人娇对主傲」：必须是对非男主男性撒娇/温柔/顺从/隐瞒关系，彻底过滤女女吃醋、爱慕男主日记、反向排他！
+        if fact.category == "attitude_double_standard":
+            if not _is_valid_double_standard_tsundere(
+                fact, target_name, target_is_empty, target_is_female, target_is_mc
+            ):
+                return None
 
         # 0F. 后宫向预设（allow_mc_harem_intimacy=True）：男主不专一/开后宫/同时与多名女主交往绝不判 S 级！
         if self.rules.user_profile.allow_mc_harem_intimacy and fact.category in ("mc_collapse", "cheating_ntr"):
