@@ -224,10 +224,42 @@ class LedgerManager:
                 excluded.add(canonical)
                 excluded.update(r.aliases)
 
+        non_romantic_markers = (
+            "非暧昧",
+            "哥哥",
+            "兄妹",
+            "父亲",
+            "父女",
+            "母亲",
+            "姐姐",
+            "女性长辈",
+            "葬礼协助者",
+            "替其向男主传话",
+            "意图让给",
+            "意图将新郎让给",
+        )
         pairs: list[dict[str, str]] = []
         for rec in self.ledger.characters.values():
             if rec.watchlist and rec.role_tier in ("core_heroine", "candidate_harem", "unknown"):
-                valid_partners = [p for p in rec.close_non_mc_partners if p not in excluded]
+                # 剔除男主、女性角色及明确标为“非暧昧/亲属/导师”的无害对象（含同类主名去重）
+                non_romantic_roots: set[str] = set()
+                for p in rec.close_non_mc_partners:
+                    if any(mk in p for mk in non_romantic_markers):
+                        root = p.split("（", 1)[0].split("(", 1)[0].strip()
+                        if root:
+                            non_romantic_roots.add(root)
+                valid_partners: list[str] = []
+                for p in rec.close_non_mc_partners:
+                    p_clean = p.strip()
+                    if not p_clean or p_clean in excluded:
+                        continue
+                    if any(mk in p_clean for mk in non_romantic_markers):
+                        continue
+                    root = p_clean.split("（", 1)[0].split("(", 1)[0].strip()
+                    if root in excluded or root in non_romantic_roots:
+                        continue
+                    if p_clean not in valid_partners:
+                        valid_partners.append(p_clean)
                 if not valid_partners:
                     continue
                 partners = "、".join(valid_partners)

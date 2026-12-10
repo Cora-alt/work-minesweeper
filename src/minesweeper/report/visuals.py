@@ -265,7 +265,7 @@ class ReportVisualMetrics:
 
 
 def is_pure_love_highlight_hit(hit: RuleHit) -> bool:
-    """判断 B 级条目是否属于正面「纯爱排他爽点 / 守身防线实证」（搭讪明确冷拒、禁非男主触碰、果断反杀），绝不当作雷点！"""
+    """判断 B 级条目是否属于非雷点的「搭讪明确冷拒 / 禁触碰 / 果断反杀」（非雷点，排雷视图中静默忽略不展示）。"""
     if hit.severity != "B":
         return False
     if hit.rule_id != "B02_REJECTED_OR_COUNTERED_HARASS":
@@ -291,7 +291,7 @@ def is_pure_love_highlight_hit(hit: RuleHit) -> bool:
 
 
 def split_b_highlights_and_observed(b_hits: list[RuleHit]) -> tuple[list[RuleHit], list[RuleHit]]:
-    """将 report.b_hits 拆分为 (正面纯爱排他爽点列表, B 级隔离观察/憋屈/孤证列表)。"""
+    """将 report.b_hits 拆分为 (已静默放行的非雷点冷拒/防线列表, 真正需留档的 B 级隔离观察/憋屈/孤证列表)。"""
     highlights: list[RuleHit] = []
     observed: list[RuleHit] = []
     for h in b_hits:
@@ -302,12 +302,120 @@ def split_b_highlights_and_observed(b_hits: list[RuleHit]) -> tuple[list[RuleHit
     return highlights, observed
 
 
+def is_pure_taste_polarization_a05(hit: RuleHit) -> bool:
+    """判断 A 级命中是否仅为纯剧情/题材口味提示（如追夫火葬场前期压抑、IF 线无配平、慢热胃疼），不含走光/双标/暧昧/百合越界。"""
+    if hit.severity != "A" or hit.rule_id != "A05_LATE_POLARIZATION_RISK":
+        return False
+    blob = f"{hit.spoiler_free_tag} {hit.detail_summary} {hit.extra_note}"
+    if any(k in blob for k in ("女女", "百合", "走光", "偷窥", "揩油", "摸胸", "触碰", "亲吻", "暧昧", "双标", "NTR", "出轨")):
+        return False
+    return any(
+        t in blob
+        for t in (
+            "追夫火葬场",
+            "压抑",
+            "题材分化",
+            "风评分化",
+            "胃疼",
+            "慢热",
+            "水土不服",
+            "无实质越界",
+            "结局形态分化",
+            "未配平",
+            "无配平",
+            "未将落选女主配平",
+            "非配平死刑",
+            "无越界雷",
+        )
+    )
+
+
+_NON_ROMANTIC_WATCHLIST_MARKERS: tuple[str, ...] = (
+    "非暧昧",
+    "哥哥",
+    "兄妹",
+    "父亲",
+    "父女",
+    "母亲",
+    "姐姐",
+    "导师",
+    "前辈",
+    "女性长辈",
+    "葬礼协助者",
+    "替其向男主传话",
+    "意图让给",
+    "意图将新郎让给",
+)
+
+
+def filter_effective_watchlist_pairs(pairs: list[dict[str, str]]) -> list[dict[str, str]]:
+    """剔除账本中仅包含非暧昧亲属/导师/无害对象的历史监控名单，避免误扣纯爱分。"""
+    effective: list[dict[str, str]] = []
+    for pair in pairs or []:
+        partners_raw = str(pair.get("non_mc_partners") or "")
+        # 仅在括号外部拆分，避免把「吉登（哥哥，非暧昧）」按内部逗号切碎
+        tokens = [t.strip() for t in re.split(r"[、,，/](?![^（(]*[）)])", partners_raw) if t.strip()]
+        if not tokens:
+            continue
+        non_rom_roots: set[str] = set()
+        for t in tokens:
+            if any(mk in t for mk in _NON_ROMANTIC_WATCHLIST_MARKERS):
+                root = t.split("（", 1)[0].split("(", 1)[0].strip()
+                if root:
+                    non_rom_roots.add(root)
+        valid: list[str] = []
+        for t in tokens:
+            if any(mk in t for mk in _NON_ROMANTIC_WATCHLIST_MARKERS):
+                continue
+            root = t.split("（", 1)[0].split("(", 1)[0].strip()
+            if root in non_rom_roots:
+                continue
+            if t not in valid:
+                valid.append(t)
+        if valid:
+            effective.append({**pair, "non_mc_partners": "、".join(valid)})
+    return effective
+
+
+def derive_precise_verdict_badge(report: AuditReport) -> str:
+    """根据实际命中的 S/A 雷点类型生成精准徽章，绝不对零走光作品误挂「含走光或微毒」。"""
+    if "情报不足" in (report.verdict_badge or "") and not report.s_hits and not report.a_hits:
+        return report.verdict_badge
+    if report.s_hits:
+        return report.verdict_badge if "🔴" in (report.verdict_badge or "") else "🔴 核爆死刑（踩中核心红线）"
+    eff_watch = filter_effective_watchlist_pairs(report.watchlist_pairs)
+    if not report.a_hits and not eff_watch:
+        return "🟢 放心冲（纯爱零雷点）"
+    real_a = [h for h in report.a_hits if not is_pure_taste_polarization_a05(h)]
+    taste_a = [h for h in report.a_hits if is_pure_taste_polarization_a05(h)]
+    if not real_a and not eff_watch and taste_a:
+        return "🟢 纯爱无雷（仅题材压抑/口味提示）"
+    # 按实际命中的 A 级细分精准拼装原因，彻底消灭“0 走光却写含走光”
+    reasons: list[str] = []
+    if any(h.rule_id == "A01_PEEPING_GROPING_FANSERVICE" for h in real_a):
+        reasons.append("一档走光")
+    if any(h.rule_id == "A02_DOUBLE_STANDARD_TSUNDERE" for h in real_a):
+        reasons.append("态度双标")
+    if any(h.rule_id == "A03_CANDIDATE_ENTANGLEMENT" for h in real_a) or eff_watch:
+        reasons.append("男配纠缠")
+    if any(h.rule_id == "A04_MISIDENTIFIED_LEWD_CHAT" for h in real_a):
+        reasons.append("匿名误认")
+    if any(h.rule_id == "A05_LATE_POLARIZATION_RISK" and any(k in h.spoiler_free_tag for k in ("女女", "百合")) for h in real_a):
+        reasons.append("女女/百合向")
+    if not reasons and real_a:
+        reasons.append("轻度微毒")
+    reason_str = " / ".join(reasons[:3])
+    if len(real_a) >= 4:
+        return f"🟡 谨慎入坑（多处{reason_str}）"
+    return f"🟡 轻度预警（含{reason_str}）"
+
+
 def analyze_report_visuals(report: AuditReport) -> ReportVisualMetrics:
-    """确定性计算安全指数、6 大类雷点风险分（严格排除 B 级已化解/冷拒搭讪干扰）与章节雷点时间轴。"""
+    """确定性计算细粒度纯爱安全分（0~100）、6 大类雷点风险分与章节雷点时间轴。"""
     cat_buckets: dict[str, CategoryMetric] = {
         c.key: CategoryMetric(definition=c) for c in MINE_CATEGORIES
     }
-    # B 级（如单方面搭讪已冷拒 B02、纯路人 B01、孤证 B03）绝不计入六维风险雷达！
+    # B 级观察与非雷点冷拒绝不计入六维风险雷达！
     for hit in [*report.s_hits, *report.a_hits]:
         ck = classify_hit_category(hit)
         bucket = cat_buckets[ck]
@@ -337,7 +445,11 @@ def analyze_report_visuals(report: AuditReport) -> ReportVisualMetrics:
         elif m.s_count > 0:
             m.risk_score = min(100, 76 + min(m.s_count - 1, 4) * 6 + min(m.a_count, 3) * 2)
         elif m.a_count > 0:
-            m.risk_score = min(68, 32 + min(m.a_count - 1, 6) * 6)
+            taste_only = all(is_pure_taste_polarization_a05(h) for h in m.hits)
+            if taste_only:
+                m.risk_score = min(22, 12 + (m.a_count - 1) * 4)
+            else:
+                m.risk_score = min(68, 32 + min(m.a_count - 1, 6) * 6)
         else:
             m.risk_score = 0
         categories.append(m)
@@ -346,24 +458,76 @@ def analyze_report_visuals(report: AuditReport) -> ReportVisualMetrics:
     is_indeterminate = "情报不足" in report.verdict_badge
     s_n = len(report.s_hits)
     a_n = len(report.a_hits)
+    eff_watch = filter_effective_watchlist_pairs(report.watchlist_pairs)
+    _b_clean, b_obs = split_b_highlights_and_observed(report.b_hits)
 
     if is_indeterminate and s_n == 0 and a_n == 0:
         safety_score: int | None = None
         verdict_tone = "neutral"
-    elif report.verdict == "RED":
-        # 只要触发 S 级即压入 <=42 红色危险区
-        raw = 42 - (s_n - 1) * 7 - min(a_n, 10) * 1
+    elif s_n > 0 or report.verdict == "RED":
+        # 只要触发 S 级即压入 <=42 红色危险区，并按三档/NTR/接盘核爆 vs 二档越界细化梯度
+        has_severe_s = any(
+            h.rule_id in ("S01_NTR_CHEATING", "S06_MC_SIMP_OR_GIVE_AWAY", "S07_PROMISCUOUS_PAST_TAKEOVER")
+            or (classify_hit_category(h) == "boundary" and classify_boundary_tier(h)[0] >= 3)
+            for h in report.s_hits
+        )
+        base_s = 34 if has_severe_s else 40
+        real_a_cnt = sum(1 for h in report.a_hits if not is_pure_taste_polarization_a05(h))
+        raw = base_s - max(0, s_n - 1) * 6 - min(real_a_cnt, 8) * 1
         safety_score = max(5, min(42, raw))
         verdict_tone = "danger"
-    elif report.verdict == "YELLOW":
-        raw = 82 - a_n * 5 - min(len(report.watchlist_pairs), 4) * 3
-        safety_score = max(48, min(82, raw))
-        verdict_tone = "warn"
     else:
-        _b_hl, b_obs = split_b_highlights_and_observed(report.b_hits)
-        # 纯爱排他爽点（搭讪冷拒/禁触碰/果断反杀）绝不扣安全分！
-        safety_score = 98 if not b_obs else 95
-        verdict_tone = "safe"
+        # 0 条 S 级：从 98 分起按实际 A 级雷点类型精细扣分，彻底消除断崖跳水与题材误伤！
+        penalty = 0
+        a01_n = sum(1 for h in report.a_hits if h.rule_id == "A01_PEEPING_GROPING_FANSERVICE")
+        a02_n = sum(1 for h in report.a_hits if h.rule_id == "A02_DOUBLE_STANDARD_TSUNDERE")
+        a03_n = sum(1 for h in report.a_hits if h.rule_id == "A03_CANDIDATE_ENTANGLEMENT")
+        a04_mc_n = sum(
+            1
+            for h in report.a_hits
+            if h.rule_id == "A04_MISIDENTIFIED_LEWD_CHAT"
+            and any(k in f"{h.spoiler_free_tag} {h.detail_summary} {h.extra_note}" for k in ("实为男主", "绝非接盘"))
+        )
+        a04_stranger_n = sum(1 for h in report.a_hits if h.rule_id == "A04_MISIDENTIFIED_LEWD_CHAT") - a04_mc_n
+        yuri_n = sum(
+            1
+            for h in report.a_hits
+            if h.rule_id == "A05_LATE_POLARIZATION_RISK" and any(k in h.spoiler_free_tag for k in ("女女", "百合"))
+        )
+        taste_n = sum(1 for h in report.a_hits if is_pure_taste_polarization_a05(h))
+        other_a_n = max(0, a_n - a01_n - a02_n - a03_n - a04_mc_n - a04_stranger_n - yuri_n - taste_n)
+
+        if a01_n:
+            penalty += min(26, 10 + (a01_n - 1) * 4)
+        if a02_n:
+            penalty += min(28, 12 + (a02_n - 1) * 5)
+        if a03_n:
+            penalty += min(24, 10 + (a03_n - 1) * 4)
+        if a04_mc_n:
+            penalty += min(14, 6 + (a04_mc_n - 1) * 4)
+        if a04_stranger_n:
+            penalty += min(28, 14 + (a04_stranger_n - 1) * 5)
+        if yuri_n:
+            penalty += min(18, 5 + (yuri_n - 1) * 4)
+        if taste_n:
+            penalty += min(6, 4 + (taste_n - 1) * 2)
+        if other_a_n:
+            penalty += min(20, 8 + (other_a_n - 1) * 4)
+        if eff_watch:
+            penalty += min(9, len(eff_watch) * 3)
+        frustration_b_n = sum(1 for h in b_obs if "憋屈" in f"{h.spoiler_free_tag} {h.extra_note}")
+        if frustration_b_n:
+            penalty += min(3, frustration_b_n)
+        elif b_obs:
+            penalty += 1
+
+        real_a_total = a_n - taste_n
+        if real_a_total == 0 and not eff_watch:
+            safety_score = max(90, min(98, 98 - penalty))
+            verdict_tone = "safe"
+        else:
+            safety_score = max(48, min(91, 98 - penalty))
+            verdict_tone = "warn"
 
     timeline_points, max_ch, pattern = _extract_chapter_timeline(report)
     return ReportVisualMetrics(
@@ -415,11 +579,7 @@ def _extract_chapter_timeline(report: AuditReport) -> tuple[list[ChapterMinePoin
     # 识别爆雷节奏模式（前期劝退 / 后期慢毒 / 全程高能 / 零星预警）
     sa_points = [p for p in points if p.severity in ("S", "A")]
     if not sa_points:
-        b_hl, b_obs = split_b_highlights_and_observed(report.b_hits)
-        if b_hl and not b_obs:
-            pattern = "💚 全程零 S/A 雷点 · 检出多处纯爱排他/冷拒反杀爽点"
-        else:
-            pattern = "🛡️ 全程零 S/A 雷点（仅含纯爱爽点 / B 级观察参考）"
+        pattern = "🛡️ 全程零 S/A 雷点"
     else:
         early = sum(1 for p in sa_points if p.chapter_num <= max(1, max_ch * 0.33))
         mid = sum(1 for p in sa_points if max_ch * 0.33 < p.chapter_num <= max_ch * 0.67)
@@ -604,33 +764,33 @@ def _extract_non_mc_links(hits: list[RuleHit], report: AuditReport, char_name: s
 
 
 def _extract_chapter_anchors(hits: list[RuleHit]) -> list[tuple[int | None, str, str, str]]:
-    """提取角色专属章节/来源定位锚点列表（高危 S 级优先，纯爱爽点用 H 绿标，确保核心章节永不被截断）。"""
+    """提取角色专属章节/来源定位锚点列表（仅定位真实雷点与 B 级观察，静默忽略非雷点冷拒/反杀）。"""
     anchors: list[tuple[int | None, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
-    rank = {"S": 0, "A": 1, "B": 2, "H": 3}
+    rank = {"S": 0, "A": 1, "B": 2}
 
     for h in sorted(
         hits,
         key=lambda x: (
-            rank.get("H" if is_pure_love_highlight_hit(x) else x.severity, 4),
+            rank.get(x.severity, 3),
             _extract_chapter_num(x.chapter_or_ref) or 999999,
         ),
     ):
+        if is_pure_love_highlight_hit(h):
+            continue
         ref = h.chapter_or_ref.strip()
         if not ref:
             continue
         ch_num = _extract_chapter_num(ref)
         short_ref = f"第{ch_num}章" if ch_num is not None else ref[:14]
-        is_hl = is_pure_love_highlight_hit(h)
-        sev_code = "H" if is_hl else h.severity
-        cat_short = "纯爱爽点" if is_hl else get_category_def(classify_hit_category(h)).short_label
-        dedup_key = (short_ref, sev_code)
+        cat_short = get_category_def(classify_hit_category(h)).short_label
+        dedup_key = (short_ref, h.severity)
         if dedup_key in seen:
             continue
         seen.add(dedup_key)
-        anchors.append((ch_num, short_ref, sev_code, cat_short))
+        anchors.append((ch_num, short_ref, h.severity, cat_short))
 
-    anchors.sort(key=lambda a: (rank.get(a[2], 4), a[0] is None, a[0] or 999999))
+    anchors.sort(key=lambda a: (rank.get(a[2], 3), a[0] is None, a[0] or 999999))
     return anchors
 
 
@@ -1937,6 +2097,7 @@ def build_top_dashboard_html(report: AuditReport, metrics: ReportVisualMetrics |
             + "</div>"
         )
 
+    display_badge = derive_precise_verdict_badge(report)
     return (
         _SHARED_CSS
         + '<div class="wm-wrap">'
@@ -1945,7 +2106,7 @@ def build_top_dashboard_html(report: AuditReport, metrics: ReportVisualMetrics |
         + '<div class="wm-hero-body">'
         + '<div class="wm-title-row">'
         + f'<h2 class="wm-work-title">《{_esc(report.work_title)}》</h2>'
-        + f'<span class="wm-badge {m.verdict_tone}">{_esc(report.verdict_badge)}</span>'
+        + f'<span class="wm-badge {m.verdict_tone}">{_esc(display_badge)}</span>'
         + "</div>"
         + (f'<div class="wm-meta">{meta_line}</div>' if meta_line else "")
         + '<div class="wm-pills">'
@@ -2081,7 +2242,6 @@ def _derive_audience_fit(
     """根据 S/A 雷点结构自动生成三类核心读者的入坑红绿灯建议。"""
     by_k = {c.definition.key: c for c in metrics.categories}
     s_n = len(report.s_hits)
-    a_n = len(report.a_hits)
     betrayal = by_k["betrayal"]
     boundary = by_k["boundary"]
     mc_agency = by_k["mc_agency"]
@@ -2096,6 +2256,10 @@ def _derive_audience_fit(
         ]
 
     # 1. 占有欲 / 洁癖纯爱党
+    real_a_hits = [h for h in report.a_hits if not is_pure_taste_polarization_a05(h)]
+    taste_a_hits = [h for h in report.a_hits if is_pure_taste_polarization_a05(h)]
+    real_a_n = len(real_a_hits)
+
     if s_n > 0:
         fit_pure = (
             "💎 占有欲 / 纯爱党",
@@ -2103,12 +2267,19 @@ def _derive_audience_fit(
             "danger",
             f"触发 {s_n} 项 S 级硬雷，直接绕道避免精神内耗。",
         )
-    elif a_n > 0:
+    elif real_a_n > 0:
         fit_pure = (
             "💎 占有欲 / 纯爱党",
             "⚠️ 谨慎试读",
             "warn",
-            f"零 S 级死刑，但存在 {a_n} 处 A 级微毒/擦边，建议先点开下方原文段落核对耐受度。",
+            f"零 S 级死刑，但存在 {real_a_n} 处 A 级擦边/双标或纠缠，建议点开下方原文核对耐受度。",
+        )
+    elif taste_a_hits:
+        fit_pure = (
+            "💎 占有欲 / 纯爱党",
+            "✅ 纯爱可冲",
+            "safe",
+            "零 S 级、零走光/双标/越界雷点；仅含剧情压抑或节奏类题材口味提醒，纯爱洁癖党可放心阅读。",
         )
     else:
         fit_pure = (
@@ -2141,12 +2312,19 @@ def _derive_audience_fit(
             "warn",
             f"触发{r_txt}，若在意全员排他洁净度建议避雷。",
         )
-    elif a_n > 0:
+    elif real_a_n > 0:
         fit_harem = (
             "🔥 排他后宫爽文党",
             "🟡 基本可看",
             "warn",
-            "仅含轻度走光擦边或傲娇微毒，能接受传统轻小说桥段可正常食用。",
+            "仅含轻度擦边/双标或同性桥段，能接受轻度预警可正常食用。",
+        )
+    elif taste_a_hits:
+        fit_harem = (
+            "🔥 排他后宫爽文党",
+            "🟡 看口味入坑",
+            "safe",
+            "感情线排他无雷，但前期剧情可能较压抑慢热（非无脑一路爽），按口味决定。",
         )
     else:
         fit_harem = (
@@ -2220,21 +2398,23 @@ def build_hero_overview_html(
         if t and t not in a_tags and t not in s_tags:
             a_tags.append(t)
 
-    b_hl, b_obs = split_b_highlights_and_observed(report.b_hits)
+    _b_clean, b_obs = split_b_highlights_and_observed(report.b_hits)
+    real_a_cnt = sum(1 for h in report.a_hits if not is_pure_taste_polarization_a05(h))
+    taste_a_cnt = len(report.a_hits) - real_a_cnt
     tag_pills: list[str] = [
         f'<span class="wm-pill s">🔴 S 级死刑：{report.radar_counts.get("S", 0)}</span>',
-        f'<span class="wm-pill a">🟡 A 级微毒：{report.radar_counts.get("A", 0)}</span>',
+        f'<span class="wm-pill a">🟡 A 级微毒：{real_a_cnt}</span>',
     ]
-    if b_hl:
-        tag_pills.append(f'<span class="wm-pill pos">💚 纯爱爽点 / 防线实证：{len(b_hl)}</span>')
+    if taste_a_cnt:
+        tag_pills.append(f'<span class="wm-pill b">📝 题材口味提示：{taste_a_cnt}</span>')
     if b_obs:
         tag_pills.append(f'<span class="wm-pill b">🔵 B 级观察参考：{len(b_obs)}（不计入雷达）</span>')
     for t in s_tags[:4]:
         tag_pills.append(f'<span class="wm-pill s">💣 {_esc(t)}</span>')
     for t in a_tags[:3]:
         tag_pills.append(f'<span class="wm-pill a">⚠️ {_esc(t)}</span>')
-    for sig in report.positive_signals[:3]:
-        tag_pills.append(f'<span class="wm-pill pos">✨ {_esc(sig)}</span>')
+
+    display_badge = derive_precise_verdict_badge(report)
 
     fit_cards_html: list[str] = []
     for role_lbl, status_lbl, tone, desc in fits:
@@ -2257,7 +2437,7 @@ def build_hero_overview_html(
         + '<div class="wm-hero-body">'
         + '<div class="wm-title-row">'
         + f'<h2 class="wm-work-title">《{_esc(report.work_title)}》</h2>'
-        + f'<span class="wm-badge {m.verdict_tone}">{_esc(report.verdict_badge)}</span>'
+        + f'<span class="wm-badge {m.verdict_tone}">{_esc(display_badge)}</span>'
         + "</div>"
         + (f'<div class="wm-meta">{meta_line}</div>' if meta_line else "")
         + f'<div class="wm-genre-row">{genre_pills}{struct_pill}</div>'
@@ -2386,18 +2566,15 @@ def build_radar_and_categories_html(
     m = metrics or analyze_report_visuals(report)
     radar_svg = build_radar_svg(m.categories, m.verdict_tone)
 
+    # 仅保留真正需要留档核验的 B 级观察/憋屈/孤证记录；搭讪明确冷拒/禁触碰/果断反杀直接静默放行，不标为雷点也不画蛇添足标爽点
+    _b_clean, b_obs_all = split_b_highlights_and_observed(report.b_hits)
     b_by_cat: dict[str, list[RuleHit]] = {}
-    for bh in report.b_hits:
+    for bh in b_obs_all:
         b_by_cat.setdefault(_map_b_hit_category(bh), []).append(bh)
 
-    b_hl_all, _b_obs_all = split_b_highlights_and_observed(report.b_hits)
-    b02_note = (
-        f'<div style="margin-top:4px;color:#047857;font-weight:700;">💚 本作检出 {len(b_hl_all)} 条「纯爱排他爽点（冷拒搭讪 / 禁触碰 / 果断反杀）」，属正面亮点（非雷点、0 风险），点击右侧卡片可直接查看原文。</div>'
-        if b_hl_all
-        else '<div style="margin-top:4px;color:#047857;">💚 女主明确冷拒搭讪 / 禁触碰 / 果断反杀一律归为正面纯爱爽点（0 风险），绝不计作雷点。</div>'
-    )
+    b02_note = '<div style="margin-top:4px;color:#047857;">✅ 搭讪明确拒绝、禁非男主触碰或当场反杀均不属雷点，已静默放行（0 分），不污染越界雷达。</div>'
 
-    # 风险高的排前面 → 零风险但含可点开 B 级/爽点记录的排中间 → 完全空白的绿色安全条排下面
+    # 风险高的排前面 → 零风险但含可点开 B 级观察记录的排中间 → 完全空白的绿色安全条排下面
     ordered_cats = sorted(
         m.categories,
         key=lambda c: (
@@ -2414,19 +2591,17 @@ def build_radar_and_categories_html(
     for cm in ordered_cats:
         cdef = cm.definition
         is_boundary = cdef.key == "boundary"
-        cat_b_hits = b_by_cat.get(cdef.key, [])
-        cat_hl, cat_obs = split_b_highlights_and_observed(cat_b_hits)
+        cat_obs = b_by_cat.get(cdef.key, [])
 
         if cm.hits:
-            cls = "s" if cm.s_count > 0 else "a"
-            bar_color = "#DC2626" if cm.s_count > 0 else "#D97706"
+            taste_only_cat = cm.s_count == 0 and all(is_pure_taste_polarization_a05(h) for h in cm.hits)
+            cls = "s" if cm.s_count > 0 else ("clean-b" if taste_only_cat else "a")
+            bar_color = "#DC2626" if cm.s_count > 0 else ("#0284C7" if taste_only_cat else "#D97706")
             counts_bits: list[str] = []
             if cm.s_count:
                 counts_bits.append(f"🔴 S×{cm.s_count}")
             if cm.a_count:
-                counts_bits.append(f"🟡 A×{cm.a_count}")
-            if cat_hl:
-                counts_bits.append(f"💚 爽点×{len(cat_hl)}")
+                counts_bits.append(f"📝 口味提示×{cm.a_count}" if taste_only_cat else f"🟡 A×{cm.a_count}")
             if cat_obs:
                 counts_bits.append(f"🔵 观察×{len(cat_obs)}")
             stat_txt = " · ".join(counts_bits)
@@ -2468,16 +2643,6 @@ def build_radar_and_categories_html(
                     _render_hit_evidence_card(h, idx, is_boundary=is_boundary)
                     for idx, h in enumerate(sorted_hits, start=1)
                 )
-                if cat_hl:
-                    hl_sub = "".join(
-                        _render_hit_evidence_card(bh, idx, is_boundary=False)
-                        for idx, bh in enumerate(cat_hl, start=1)
-                    )
-                    hit_cards += (
-                        f'<div style="font-size:12px;font-weight:800;color:#047857;margin-top:6px;">'
-                        f"💚 同类纯爱排他爽点 / 守身防线实证（正面亮点 · 共 {len(cat_hl)} 条）</div>"
-                        f"{hl_sub}"
-                    )
                 if cat_obs:
                     b_sub = "".join(
                         _render_hit_evidence_card(bh, idx, is_boundary=False)
@@ -2494,7 +2659,7 @@ def build_radar_and_categories_html(
             if should_open:
                 first_hit_opened = True
             details_open_tag = "<details open>" if should_open else "<details>"
-            total_n = len(cm.hits) + len(cat_b_hits)
+            total_n = len(cm.hits) + len(cat_obs)
             hint_txt = f"展开 {total_n} 条原文明细 ▾" if not spoiler_safe else f"查看 {len(cm.hits)} 条标签 ▾"
 
             cat_blocks.append(
@@ -2515,42 +2680,24 @@ def build_radar_and_categories_html(
                 f'<div class="wm-acc-body">{body_inner}</div>'
                 "</details></div>"
             )
-        elif cat_b_hits:
-            # 零风险但含纯爱爽点（冷拒/禁触碰/反杀）或 B 级观察记录 → 做成可直接原地点击展开的清爽绿卡！
-            if cat_hl and cat_obs:
-                b_hint_lbl = f"💚 {len(cat_hl)} 条纯爱爽点 · 🔵 {len(cat_obs)} 条观察记录 ▾"
-                hint_cls = "wm-acc-hint pos"
-            elif cat_hl:
-                b_hint_lbl = f"💚 点开直达 {len(cat_hl)} 条纯爱爽点（冷拒/禁触碰/反杀） ▾"
-                hint_cls = "wm-acc-hint pos"
-            else:
-                b_hint_lbl = f"🔍 点开直达 {len(cat_obs)} 条 B 级观察参考 ▾"
-                hint_cls = "wm-acc-hint"
+        elif cat_obs:
+            # 零风险但含 B 级观察/憋屈/孤证记录 → 原地可点开查看核验
+            b_hint_lbl = f"🔍 点开直达 {len(cat_obs)} 条 B 级观察参考 ▾"
             if spoiler_safe:
                 b_tags = " · ".join(
-                    dict.fromkeys(_esc(bh.spoiler_free_tag) for bh in cat_b_hits if bh.spoiler_free_tag)
+                    dict.fromkeys(_esc(bh.spoiler_free_tag) for bh in cat_obs if bh.spoiler_free_tag)
                 )
                 b_body = (
                     '<div style="font-size:12.5px;color:#475569;background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:8px;padding:10px 12px;">'
-                    f"<b>🙈 防剧透模式：</b>共有 {len(cat_hl)} 条纯爱爽点、{len(cat_obs)} 条观察参考（均 0 风险）。标签：{b_tags or '纯爱爽点/观察记录'}。"
+                    f"<b>🙈 防剧透模式：</b>共有 {len(cat_obs)} 条 B 级观察参考（0 风险）。标签：{b_tags or 'B 级观察记录'}。"
                     '<div style="margin-top:4px;color:#2563EB;font-weight:700;">💡 关闭顶部「严格防剧透模式」开关即可直接在此查看原文核验。</div>'
                     "</div>"
                 )
             else:
-                parts_b: list[str] = []
-                if cat_hl:
-                    parts_b.append(
-                        f'<div style="font-size:12px;font-weight:800;color:#047857;">'
-                        f"💚 纯爱排他爽点 / 守身防线实证（正面亮点 · 非雷点 · 共 {len(cat_hl)} 条）</div>"
-                        + "".join(_render_hit_evidence_card(bh, idx, is_boundary=False) for idx, bh in enumerate(cat_hl, start=1))
-                    )
-                if cat_obs:
-                    parts_b.append(
-                        f'<div style="font-size:12px;font-weight:800;color:#1D4ED8;margin-top:4px;">'
-                        f"🔵 B 级隔离观察参考（0 雷达风险 · 共 {len(cat_obs)} 条）</div>"
-                        + "".join(_render_hit_evidence_card(bh, idx, is_boundary=False) for idx, bh in enumerate(cat_obs, start=1))
-                    )
-                b_body = "".join(parts_b)
+                b_body = "".join(
+                    _render_hit_evidence_card(bh, idx, is_boundary=False)
+                    for idx, bh in enumerate(cat_obs, start=1)
+                )
             cat_blocks.append(
                 '<div class="wm-cat-acc clean-b">'
                 "<details>"
@@ -2559,7 +2706,7 @@ def build_radar_and_categories_html(
                 f'<span class="wm-acc-title" style="color:#065F46;">{cdef.icon} {_esc(cdef.label)} '
                 f'<span style="font-weight:500;font-size:11.5px;color:#475569;">{_esc(cdef.description[:34])}</span></span>'
                 '<span style="display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap;">'
-                f'<span class="{hint_cls}">{b_hint_lbl}</span>'
+                f'<span class="wm-acc-hint">{b_hint_lbl}</span>'
                 '<span style="font-size:12px;font-weight:800;color:#059669;">✅ 零风险 (0)</span>'
                 "</span></div>"
                 "</summary>"
@@ -2650,16 +2797,14 @@ def _render_single_character_card_html(
     extra_style = ' style="margin-bottom:14px;"' if full_width else ""
     alias_txt = f"（别名：{' / '.join(c.aliases[:3])}）" if c.aliases else ""
 
-    # 个人命中数胶囊（将纯爱爽点与雷点/观察清晰分开）
-    c_hl, c_obs = split_b_highlights_and_observed(c.linked_b_hits)
-    s_n, a_n, hl_n, obs_n = len(c.linked_s_hits), len(c.linked_a_hits), len(c_hl), len(c_obs)
+    # 个人命中数胶囊（仅计入真实雷点与 B 级观察；非雷点冷拒/禁触碰直接静默不展示）
+    _c_clean, c_obs = split_b_highlights_and_observed(c.linked_b_hits)
+    s_n, a_n, obs_n = len(c.linked_s_hits), len(c.linked_a_hits), len(c_obs)
     hit_badges: list[str] = []
     if s_n:
         hit_badges.append(f'<span class="wm-anchor-pill S">S×{s_n}</span>')
     if a_n:
         hit_badges.append(f'<span class="wm-anchor-pill A">A×{a_n}</span>')
-    if hl_n:
-        hit_badges.append(f'<span class="wm-anchor-pill H">💚 爽点×{hl_n}</span>')
     if obs_n:
         hit_badges.append(f'<span class="wm-anchor-pill B">观察×{obs_n}</span>')
     if not hit_badges and not c.is_protagonist:
@@ -2696,23 +2841,20 @@ def _render_single_character_card_html(
             f"{anchor_pills}{more_txt}</div>"
         )
 
-    # 单角色专属证据折叠抽屉
+    # 单角色专属证据折叠抽屉（仅展示真实雷点与 B 级观察）
     drawer_block = ""
-    linked_all = [*c.linked_s_hits, *c.linked_a_hits, *c.linked_b_hits]
+    linked_all = [*c.linked_s_hits, *c.linked_a_hits, *c_obs]
     if show_evidence_drawer and linked_all:
         hit_rows: list[str] = []
         for idx_h, h in enumerate(linked_all[:12], start=1):
-            is_hl = is_pure_love_highlight_hit(h)
-            sev_ico = "💚" if is_hl else {"S": "🔴", "A": "🟡", "B": "🔵"}.get(h.severity, "•")
-            q_cls = "H" if is_hl else h.severity
-            q_lbl = "📜 爽点原文实证" if is_hl else "📜 触发原文段落"
+            sev_ico = {"S": "🔴", "A": "🟡", "B": "🔵"}.get(h.severity, "•")
             tier_badge = ""
             if classify_hit_category(h) == "boundary" and h.severity in ("S", "A"):
                 t_num, t_lbl = classify_boundary_tier(h)
                 tier_badge = f' <span class="wm-tier-pill t{t_num}">{_esc(t_lbl)}</span>'
             q_html = (
-                f'<div class="wm-quote-box {q_cls}" style="margin-top:4px;padding:6px 9px;font-size:11.8px;">'
-                f'<span class="wm-quote-label">{q_lbl}</span>{_esc(h.evidence_quote.strip())}</div>'
+                f'<div class="wm-quote-box {h.severity}" style="margin-top:4px;padding:6px 9px;font-size:11.8px;">'
+                f'<span class="wm-quote-label">📜 触发原文段落</span>{_esc(h.evidence_quote.strip())}</div>'
                 if h.evidence_quote and h.evidence_quote.strip()
                 else ""
             )
@@ -2722,8 +2864,6 @@ def _render_single_character_card_html(
                 f'<div>{_esc(h.detail_summary)}</div>{q_html}</div>'
             )
         drawer_stat_parts = [f"S×{s_n}", f"A×{a_n}"]
-        if hl_n:
-            drawer_stat_parts.append(f"💚爽点×{hl_n}")
         if obs_n:
             drawer_stat_parts.append(f"观察×{obs_n}")
         drawer_block = (
@@ -2942,14 +3082,7 @@ def render_html_report(report: AuditReport) -> str:
         "<details><summary>🌐 [点击展开] 跨载体安全矩阵 & 作者前科</summary>"
         f"<div style='margin-top:10px;'>{cross_media_html}</div></details>"
     )
-    b_hl_exp, b_obs_exp = split_b_highlights_and_observed(report.b_hits)
-    if b_hl_exp:
-        folded_parts.append(
-            _render_html_hits_section(
-                "💚 [点击展开] 纯爱排他爽点 / 守身防线实证（正面亮点 · 非雷点）",
-                b_hl_exp,
-            )
-        )
+    _b_clean_exp, b_obs_exp = split_b_highlights_and_observed(report.b_hits)
     if b_obs_exp:
         folded_parts.append(
             _render_html_hits_section(
@@ -3097,17 +3230,18 @@ def render_spoiler_free_card_png(report: AuditReport, metrics: ReportVisualMetri
     if len(title_str) > 22:
         title_str = title_str[:21] + "…》"
     draw.text((S(172), S(52)), title_str, fill="#0F172A", font=f_title)
-    badge_clean = re.sub(r"[🔴🟡🟢]", "", report.verdict_badge).strip()
-    draw.rounded_rectangle([S(172), S(92), S(392), S(124)], radius=S(14), fill=accent)
-    draw.text((S(282), S(108)), badge_clean, fill="#FFFFFF", font=f_body_b, anchor="mm")
+    badge_clean = re.sub(r"[🔴🟡🟢]", "", derive_precise_verdict_badge(report)).strip()
+    draw.rounded_rectangle([S(172), S(92), S(418), S(124)], radius=S(14), fill=accent)
+    draw.text((S(295), S(108)), badge_clean[:18], fill="#FFFFFF", font=f_body_b, anchor="mm")
 
-    b_hl_png, b_obs_png = split_b_highlights_and_observed(report.b_hits)
+    _b_clean_png, b_obs_png = split_b_highlights_and_observed(report.b_hits)
+    real_a_png = sum(1 for h in report.a_hits if not is_pure_taste_polarization_a05(h))
     counts_txt = (
         f"S级死刑: {report.radar_counts.get('S', 0)}   |   "
-        f"A级微毒: {report.radar_counts.get('A', 0)}   |   "
-        + (f"纯爱爽点: {len(b_hl_png)}" if b_hl_png and not b_obs_png else f"纯爱爽点: {len(b_hl_png)} · 观察: {len(b_obs_png)}" if b_hl_png else f"B级观察: {len(b_obs_png)}")
+        f"A级微毒: {real_a_png}   |   "
+        f"B级观察: {len(b_obs_png)}"
     )
-    draw.text((S(412), S(100)), counts_txt, fill="#1E293B", font=f_body_b)
+    draw.text((S(436), S(100)), counts_txt, fill="#1E293B", font=f_body_b)
 
     meta_str = f"载体：{report.media_type_label or '全载体综合'}"
     if report.author_name:
@@ -3255,16 +3389,27 @@ def build_history_leaderboard(
             continue
 
         metrics = analyze_report_visuals(rep)
+        _b_clean_lb, b_obs_lb = split_b_highlights_and_observed(rep.b_hits)
+        real_a_lb = [h for h in rep.a_hits if not is_pure_taste_polarization_a05(h)]
+        taste_a_lb = [h for h in rep.a_hits if is_pure_taste_polarization_a05(h)]
         top_cat = max(metrics.categories, key=lambda c: (c.risk_score, c.s_count, c.a_count))
         if metrics.safety_score is None:
             top_risk_label = "❓ 情报不足待复核"
         elif top_cat.risk_score == 0:
             top_risk_label = "✨ 全维度零雷点"
+        elif not rep.s_hits and not real_a_lb and taste_a_lb:
+            top_risk_label = "📝 仅题材压抑/口味提示（零雷点）"
         elif top_cat.s_count == 0 and top_cat.a_count == 0:
-            top_risk_label = f"🛡️ 仅 B 级隔离（{top_cat.definition.short_label}）"
+            top_risk_label = f"🛡️ 仅 B 级观察（{top_cat.definition.short_label}）"
         else:
             top_risk_label = f"{top_cat.definition.icon} {top_cat.definition.label}"
 
+        precise_badge = derive_precise_verdict_badge(rep)
+        effective_verdict = (
+            "GREEN"
+            if (metrics.verdict_tone == "safe" and not rep.s_hits)
+            else rep.verdict
+        )
         entries.append(
             LeaderboardEntry(
                 report_id=rid,
@@ -3274,12 +3419,12 @@ def build_history_leaderboard(
                 media_type=rep.media_type or "mixed",
                 media_type_label=rep.media_type_label or "全载体综合",
                 pure_love_score=metrics.safety_score,
-                verdict=rep.verdict,
-                verdict_badge=rep.verdict_badge,
+                verdict=effective_verdict,
+                verdict_badge=precise_badge,
                 verdict_tone=metrics.verdict_tone,
                 s_count=len(rep.s_hits),
-                a_count=len(rep.a_hits),
-                b_count=len(rep.b_hits),
+                a_count=len(real_a_lb),
+                b_count=len(b_obs_lb),
                 top_risk_label=top_risk_label,
                 scanned_at=str(rep.generated_at or ts)[:16],
                 scan_count_for_work=work_counts.get(nk, 1),

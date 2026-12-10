@@ -6,7 +6,11 @@ import re
 from pathlib import Path
 
 from minesweeper.models import AuditReport, RuleHit
-from minesweeper.report.visuals import split_b_highlights_and_observed
+from minesweeper.report.visuals import (
+    derive_precise_verdict_badge,
+    is_pure_taste_polarization_a05,
+    split_b_highlights_and_observed,
+)
 
 _MEDIA_STATUS_ICON = {
     "SAFE": "✅ 安全",
@@ -68,11 +72,14 @@ def render_markdown_report(report: AuditReport) -> str:
         tracks.append("轨道二（全网最新风评检索）")
     track_str = " + ".join(tracks) or "缓存命中"
 
-    b_hl_md, b_obs_md = split_b_highlights_and_observed(report.b_hits)
+    _b_clean_md, b_obs_md = split_b_highlights_and_observed(report.b_hits)
+    real_a_md = sum(1 for h in report.a_hits if not is_pure_taste_polarization_a05(h))
+    taste_a_md = len(report.a_hits) - real_a_md
+    display_badge = derive_precise_verdict_badge(report)
     lines: list[str] = [
         f"# 作品排雷体检报告：《{report.work_title}》",
         "",
-        f"## 最终定级：{report.verdict_badge}",
+        f"## 最终定级：{display_badge}",
         "",
         "| 项目 | 内容 |",
         "| :--- | :--- |",
@@ -89,9 +96,9 @@ def render_markdown_report(report: AuditReport) -> str:
         "## 一图流雷点雷达（防剧透摘要）",
         "",
         f"> **命中统计**：🔴 S 级死刑 `{report.radar_counts.get('S', 0)}` 项 ｜ "
-        f"🟡 A 级微毒预警 `{report.radar_counts.get('A', 0)}` 项 ｜ "
-        f"💚 纯爱排他爽点 `{len(b_hl_md)}` 项 ｜ "
-        f"🔵 B 级观察参考 `{len(b_obs_md)}` 项",
+        f"🟡 A 级微毒预警 `{real_a_md}` 项"
+        + (f" ｜ 📝 题材口味提示 `{taste_a_md}` 项" if taste_a_md else "")
+        + f" ｜ 🔵 B 级观察参考 `{len(b_obs_md)}` 项",
         "",
     ]
 
@@ -258,15 +265,6 @@ def render_markdown_report(report: AuditReport) -> str:
         lines.append("")
     lines.extend(["</details>", ""])
 
-    if b_hl_md:
-        lines.extend([
-            "<details>",
-            f"<summary>💚 [点击展开] 纯爱排他爽点 / 守身防线实证（共 {len(b_hl_md)} 条 · 正面亮点，非雷点）</summary>",
-            "",
-            _render_hits_block(b_hl_md),
-            "</details>",
-            "",
-        ])
     lines.extend([
         "<details>",
         f"<summary>🔵 [点击展开] B 级隔离观察项 & 憋屈/存疑孤证参考（共 {len(b_obs_md)} 条）</summary>",

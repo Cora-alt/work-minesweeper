@@ -1900,7 +1900,19 @@ class RuleJudge:
         a_hits = [h for h in all_hits if h.severity == "A"]
         b_hits = [h for h in all_hits if h.severity == "B" or (h.severity == "S" and h.verification_status == "unverified_rumor")]
 
-        # 5. 最终定级（防空检误判：若仅跑联网轨道且 0 条摘要、无本地黑名单命中，不给 GREEN 背书）
+        # 5. 最终定级（过滤非暧昧亲属/导师监控噪音，并将“仅题材压抑/口味提示”与真实走光/微毒分开定级！）
+        from minesweeper.report.visuals import (
+            derive_precise_verdict_badge,
+            filter_effective_watchlist_pairs,
+            is_pure_taste_polarization_a05,
+            split_b_highlights_and_observed,
+        )
+
+        eff_watchlist = filter_effective_watchlist_pairs(watchlist_pairs or [])
+        real_a_hits = [h for h in a_hits if not is_pure_taste_polarization_a05(h)]
+        taste_a_hits = [h for h in a_hits if is_pure_taste_polarization_a05(h)]
+        _b_clean_hits, b_obs_hits = split_b_highlights_and_observed(b_hits)
+
         web_empty_only = (
             atomic_facts is None
             and blacklist_record is None
@@ -1909,21 +1921,32 @@ class RuleJudge:
         )
         if s_hits:
             verdict: VerdictCode = "RED"
-        elif a_hits or (watchlist_pairs and len(watchlist_pairs) > 0) or web_empty_only:
+        elif real_a_hits or eff_watchlist or web_empty_only:
             verdict = "YELLOW"
         else:
             verdict = "GREEN"
 
         badge_cfg = self.rules.verdict_badges.get(verdict)
-        verdict_badge = (
-            "🟡 情报不足（联网检出 0 条，暂勿盲冲）"
-            if web_empty_only and not a_hits and not s_hits
-            else (badge_cfg.badge if badge_cfg else verdict)
-        )
+        if web_empty_only and not a_hits and not s_hits:
+            verdict_badge = "🟡 情报不足（联网检出 0 条，暂勿盲冲）"
+        elif verdict == "RED":
+            verdict_badge = badge_cfg.badge if badge_cfg else "🔴 核爆死刑（踩中核心红线）"
+        else:
+            # 动态按实际命中类型生成精准徽章，绝不对零走光作品误挂「含走光或微毒」
+            temp_rep = AuditReport(
+                work_title=work_title,
+                verdict=verdict,
+                verdict_badge=badge_cfg.badge if badge_cfg else verdict,
+                s_hits=s_hits,
+                a_hits=a_hits,
+                b_hits=b_hits,
+                watchlist_pairs=eff_watchlist,
+            )
+            verdict_badge = derive_precise_verdict_badge(temp_rep)
 
         # 6. 构造防剧透一图流雷点雷达（严格不含角色名/章节剧透）
         radar_counter: Counter[tuple[str, str, str]] = Counter()
-        for h in [*s_hits, *a_hits, *b_hits]:
+        for h in [*s_hits, *a_hits, *b_obs_hits]:
             radar_counter[(h.severity, h.spoiler_free_tag, h.source_track)] += 1
 
         sev_order = {"S": 0, "A": 1, "B": 2}
@@ -1936,53 +1959,10 @@ class RuleJudge:
 
         standardized_tags = list(dict.fromkeys(h.spoiler_free_tag for h in [*s_hits, *a_hits]))
 
-        # 7. 提炼无剧透爽点/正面信号（若命中 S06 龟男/送女，严禁误标“男主强势不憋屈”）
+        # 7. 精简核心安全提示（仅聚焦排雷结果，不画蛇添足铺陈爽点）
         positive_signals: list[str] = []
-        has_mc_collapse = any(h.rule_id == "S06_MC_SIMP_OR_GIVE_AWAY" for h in s_hits)
-        if ledger and ledger.protagonist_tone_notes and not has_mc_collapse:
-            positive_notes = [
-                n
-                for n in ledger.protagonist_tone_notes
-                if not any(neg in n for neg in ("不果断", "不够果断", "憋屈", "窝囊", "软弱", "龟男", "圣母", "送女"))
-            ]
-            joined_notes = " ".join(positive_notes)
-            if any(k in joined_notes for k in ("果断", "强势", "干脆", "行动力强", "行动力极强", "毫不手软")):
-                positive_signals.append("男主行动力强 / 不憋屈")
-            if any(k in joined_notes for k in ("清算", "反杀", "严惩", "收拾", "打脸")):
-                positive_signals.append("反派/骚扰者已被果断清算")
-
-        # 搭讪明确冷拒 / 女主禁非男主触碰 / 果断反杀属于正面纯爱排他爽点，绝不是雷点！
-        b_hl_hits = [
-            h
-            for h in b_hits
-            if h.rule_id == "B02_REJECTED_OR_COUNTERED_HARASS"
-            and not any(
-                neg
-                in f"{h.spoiler_free_tag} {h.detail_summary} {h.extra_note}".replace("零憋屈", "").replace("不憋屈", "")
-                for neg in (
-                    "憋屈桥段",
-                    "憋屈点",
-                    "未当场反杀",
-                    "尚未反杀",
-                    "未能反杀",
-                    "流泪逃回",
-                    "流泪跑回",
-                    "口头威胁",
-                    "恐吓未遂",
-                    "放狠话",
-                )
-            )
-        ]
-        b_obs_hits = [h for h in b_hits if h not in b_hl_hits]
-        if b_hl_hits:
-            hl_blob = " ".join(f"{h.spoiler_free_tag} {h.detail_summary}" for h in b_hl_hits)
-            if any(k in hl_blob for k in ("禁触碰", "不许被触碰", "无人越界", "明确拒绝", "严词冷拒", "冷拒", "都有男朋友", "举剑警告", "反射性后退")):
-                positive_signals.append("女主严守边界 / 搭讪冷拒或禁触碰")
-            if any(k in hl_blob for k in ("反杀", "打倒", "打跑", "逼退", "扇巴掌", "一巴掌", "删照", "清算")):
-                if "反派/骚扰者已被果断清算" not in positive_signals:
-                    positive_signals.append("骚扰挑衅当场拦阻反杀（零憋屈）")
-        if not s_hits and not a_hits and not web_empty_only and (atomic_facts is not None or web_result is not None):
-            positive_signals.append("未检出 S/A 级核心红线雷点")
+        if not s_hits and not real_a_hits and not web_empty_only and (atomic_facts is not None or web_result is not None):
+            positive_signals.append("未检出 S/A 级核心越界雷点")
 
         # 8. 跨载体一致性矩阵
         media_matrix: list[MediaFormatVerdict] = []
@@ -2023,14 +2003,16 @@ class RuleJudge:
             advice_parts.append("本次全网检索未获取到有效摘要（可能受网络波动、译名差异或作品冷门影响），系统拒绝盲目给出绿色安全背书；建议补充作者名/日文别名重试，或在设置中切换博查/Tavily/Gemini 搜索后端。")
         elif verdict == "YELLOW":
             advice_parts.append(
-                f"未检出实锤 S 级核爆，但命中 {len(a_hits)} 项 A 级微毒/时代雷预警"
-                + (f"及 {len(watchlist_pairs or [])} 组需跨卷重点追踪的人物关系" if watchlist_pairs else "")
-                + "；建议按个人耐受度谨慎入坑，如需确认具体细节可手动展开下方折叠区。"
+                f"未检出实锤 S 级核爆，但命中 {len(real_a_hits)} 项 A 级轻度预警"
+                + (f"及 {len(eff_watchlist)} 组需跨卷重点追踪的人物关系" if eff_watchlist else "")
+                + "；建议按个人耐受度核对下方原文后再决定入坑。"
+            )
+        elif taste_a_hits:
+            advice_parts.append(
+                f"当前扫描范围内未触发任何 S 级硬雷或走光/双标/越界微毒，仅含 {len(taste_a_hits)} 条剧情节奏/题材压抑口味提示，纯爱党可放心阅读。"
             )
         else:
             advice_parts.append("当前扫描范围内未触发 S 级与 A 级雷点，整体感情线与观感较为安全，可放心入坑。")
-        if b_hl_hits:
-            advice_parts.append(f"另检出 {len(b_hl_hits)} 处纯爱排他爽点（搭讪明确冷拒 / 禁触碰防线 / 果断反杀），属正面加分项、非雷点。")
         if b_obs_hits:
             advice_parts.append(f"另有 {len(b_obs_hits)} 项 B 级隔离观察提示（纯配角背景 / 憋屈桥段 / 存疑孤证），不计入主警报。")
 
@@ -2066,7 +2048,7 @@ class RuleJudge:
             s_hits=s_hits,
             a_hits=a_hits,
             b_hits=b_hits,
-            watchlist_pairs=watchlist_pairs or [],
+            watchlist_pairs=eff_watchlist,
             character_ledger=ledger,
             author_detailed_evidence=author_detail,
             author_source_urls=author_urls,

@@ -564,7 +564,8 @@ def test_harem_mc_non_monogamy_not_s_and_heroine_non_mc_sex_always_s() -> None:
         ],
     )
     rep_web_ok = judge.judge(work_title="后宫网评测试", web_result=web_res)
-    assert rep_web_ok.verdict == "YELLOW"
+    assert rep_web_ok.verdict == "GREEN"
+    assert "纯爱无雷" in rep_web_ok.verdict_badge
     assert len(rep_web_ok.s_hits) == 0
     assert len(rep_web_ok.a_hits) == 1
     assert rep_web_ok.a_hits[0].rule_id == "A05_LATE_POLARIZATION_RISK"
