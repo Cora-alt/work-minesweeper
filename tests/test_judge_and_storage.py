@@ -638,6 +638,72 @@ def test_combat_injury_filtered_and_female_on_female_downgraded_except_femboy() 
     assert rep_femboy.s_hits[0].rule_id == "S04_COERCION_MOLESTATION"
 
 
+def test_fantasy_villain_verbal_trash_talk_not_s_while_real_tearing_stays_s() -> None:
+    """奇幻/打斗小说防误杀：男性反派纯口头放狠话恐吓（零实质身体越界、零屈服）归 B02 不判 S；一旦真正撕扯裙摆/动手仍保底 S！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. 男性反派战前放狠话嘴炮（声称要轮奸/逼迫卖淫，但未实施实际身体猥亵）→ B02，0 S！
+    f_trash_talk = AtomicFact(
+        female_char="圣女甲",
+        non_mc_entity="反派伯爵",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="反派伯爵在战前对圣女甲进行言语威胁，声称要活抓后逼迫卖淫和轮奸，但未实施实际身体猥亵。",
+        chapter="第42章",
+    )
+    f_unexecuted_threat = AtomicFact(
+        female_char="圣女甲",
+        non_mc_entity="反派伯爵",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="abduction_harass",
+        suggested_rule_id="S05_ABDUCTION_TRAIN_HARASS",
+        action_or_attitude="反派手下包围并口头恐吓，遭受死亡威胁和轮奸恐吓，属于绑架凌辱未遂。",
+        chapter="第43章",
+        is_no_penetration_borderline=True,  # 模拟 LLM 误将“未遂”当作无插入擦边打标
+    )
+    f_female_villain_talk = AtomicFact(
+        female_char="圣女甲",
+        non_mc_entity="女反派艾雅（女）",
+        entity_species_gender="female_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="女反派艾雅对圣女甲言语威胁，声称要活挖子宫、逼迫卖淫。",
+        chapter="第43章",
+    )
+    rep_talk = judge.judge(
+        work_title="奇幻反派嘴炮测试",
+        atomic_facts=[f_trash_talk, f_unexecuted_threat, f_female_villain_talk],
+    )
+    assert rep_talk.verdict == "GREEN"
+    assert len(rep_talk.s_hits) == 0
+    assert len(rep_talk.a_hits) == 0
+    assert len(rep_talk.b_hits) == 2
+    assert all(b.rule_id == "B02_REJECTED_OR_COUNTERED_HARASS" for b in rep_talk.b_hits)
+
+    # 2. 一旦反派真正动手撕扯裙摆 → 依然铁面保底 S04！
+    f_tear = AtomicFact(
+        female_char="圣女甲",
+        non_mc_entity="反派伯爵",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="反派伯爵将圣女甲按倒并撕扯其裙摆，同时威胁轮奸。",
+        chapter="第44章",
+        is_no_penetration_borderline=True,
+    )
+    rep_real = judge.judge(work_title="实质撕扯裙摆测试", atomic_facts=[f_tear])
+    assert rep_real.verdict == "RED"
+    assert len(rep_real.s_hits) == 1
+    assert rep_real.s_hits[0].rule_id == "S04_COERCION_MOLESTATION"
+
+
+
 
 
 

@@ -73,14 +73,27 @@ _REAL_VIOLATION_OR_SUBMISSION_MARKERS: tuple[str, ...] = (
     "侵犯得手",
     "被拍裸照",
     "拍下裸照",
+    "撕扯",
+    "撕开",
+    "扯开",
+    "扯破",
+    "摸大腿",
+    "脱去其睡衣",
 )
 
-# 仅表达「口头要求/威胁/未遂条件」的紧邻前缀词（最多回看 6 字，且若出现“强行/实际/动手/已经”等实锤动词则不视为未遂）
+# 仅表达「口头要求/放狠话/威胁/未遂条件」的紧邻前缀词（同分句内回看最多 12 字，遇到实锤动作词则不视为未遂）
 _HYPOTHETICAL_PREFIXES: tuple[str, ...] = (
     "要求",
     "威胁",
+    "声称",
+    "扬言",
+    "宣称",
+    "放狠话",
     "企图",
     "试图",
+    "意图",
+    "计划",
+    "命令其",
     "若",
     "如果",
     "否则",
@@ -88,6 +101,47 @@ _HYPOTHETICAL_PREFIXES: tuple[str, ...] = (
     "打算",
     "逼迫其",
     "胁迫其",
+)
+
+_UNEXECUTED_SUFFIXES: tuple[str, ...] = (
+    "恐吓",
+    "威胁",
+    "未遂",
+    "阴谋",
+    "意图",
+)
+
+# 纯口头威胁 / 反派放狠话 / 恐吓未遂信号（无实质身体越界与屈服时，绝不因奇幻反派嘴炮把整本书打成 S 级）
+_VERBAL_THREAT_ONLY_MARKERS: tuple[str, ...] = (
+    "言语威胁",
+    "口头威胁",
+    "口头恐吓",
+    "言语恐吓",
+    "语言威胁",
+    "言语羞辱",
+    "放狠话",
+    "嘴炮",
+    "口嗨威胁",
+    "口出狂言",
+    "叫嚣",
+    "声称要",
+    "扬言",
+    "宣称要",
+    "威胁要",
+    "恐吓要",
+    "轮奸恐吓",
+    "威胁轮奸",
+    "未实施实际身体",
+    "未实施实质",
+    "未发生实质",
+    "未发生身体",
+    "并无实质",
+    "没有实际",
+    "意图观看",
+    "凌辱未遂",
+    "猥亵未遂",
+    "凌辱阴谋",
+    "绑架阴谋",
 )
 
 _ACTUAL_EXECUTION_VERBS: tuple[str, ...] = (
@@ -544,7 +598,7 @@ def _same_entity_name(a: str, b: str) -> bool:
 
 
 def _has_actual_violation_or_submission(text: str) -> bool:
-    """判断描述中是否已实际发生实质肢体侵犯/脱衣/被迫屈服（排除'威胁要求脱衣'类未遂条件句）。"""
+    """判断描述中是否已实际发生实质肢体侵犯/脱衣/被迫屈服（排除'威胁要求脱衣 / 声称要轮奸 / 轮奸恐吓未遂'等嘴炮未遂句）。"""
     if not text:
         return False
     for marker in _REAL_VIOLATION_OR_SUBMISSION_MARKERS:
@@ -553,12 +607,16 @@ def _has_actual_violation_or_submission(text: str) -> bool:
             idx = text.find(marker, start)
             if idx == -1:
                 break
-            prefix_win = text[max(0, idx - 6) : idx]
-            # 若紧邻前面有“强行/实际/已经/被迫”等实锤动作词，直接判定为已实际发生
-            if any(ev in prefix_win for ev in _ACTUAL_EXECUTION_VERBS):
+            # 截断到当前分句内，避免跨句误判
+            raw_prefix = text[max(0, idx - 12) : idx]
+            clause_prefix = re.split(r"[。！？；，,]", raw_prefix)[-1]
+            suffix_win = text[idx + len(marker) : idx + len(marker) + 5]
+            is_unexecuted_suffix = any(us in suffix_win for us in _UNEXECUTED_SUFFIXES)
+            # 若紧邻前面有“强行/实际/已经/被迫”等实锤动作词且后缀并非“未遂/恐吓/威胁”，判定为已实际发生
+            if any(ev in clause_prefix for ev in _ACTUAL_EXECUTION_VERBS) and not is_unexecuted_suffix:
                 return True
-            # 若紧邻前面是"威胁/要求/企图/若..."等假设未遂前缀（且无实锤动词），跳过这次出现
-            if not any(hp in prefix_win for hp in _HYPOTHETICAL_PREFIXES):
+            # 若紧邻前面是"威胁/声称/扬言/企图/若..."等嘴炮未遂前缀或后缀是"恐吓/未遂"，跳过这次出现
+            if not is_unexecuted_suffix and not any(hp in clause_prefix for hp in _HYPOTHETICAL_PREFIXES):
                 return True
             start = idx + len(marker)
     return False
@@ -673,6 +731,11 @@ class RuleJudge:
             if (
                 not has_lewd_yuri
                 or any(k in combined_f for k in ("未实施实际身体", "未碰她分毫", "非性意味", "意外走光", "放行"))
+                or (
+                    fact.category in ("coercion_humiliation", "abduction_harass")
+                    and any(k in combined_f for k in _VERBAL_THREAT_ONLY_MARKERS)
+                    and not _has_actual_violation_or_submission(combined_f)
+                )
                 or fact.category == "candidate_entanglement"
             ):
                 return None
@@ -714,9 +777,10 @@ class RuleJudge:
 
         extra_notes: list[str] = []
         combined_text = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+        is_verbal_threat_only = any(k in combined_text for k in _VERBAL_THREAT_ONLY_MARKERS)
         has_real_violation = (
             _has_actual_violation_or_submission(combined_text)
-            or fact.is_no_penetration_borderline
+            or (fact.is_no_penetration_borderline and not is_verbal_threat_only)
         )
         has_clean_counter = any(k in combined_text for k in _CLEAN_COUNTER_MARKERS)
 
@@ -738,11 +802,11 @@ class RuleJudge:
             rule_id = "B01_SIDE_CHAR_DARK_PAST"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
             extra_notes.append("已按跨卷账本隔离为纯配角背景，不触发整书 S 级误杀。")
-        # 3. 防误杀规则 B：单方面搭讪/要挟/反派暗算未发生实质身体越界或屈服即被女方扇巴掌冷拒/男主破局反杀 → B02
+        # 3. 防误杀规则 B：单方面搭讪/要挟反杀，或奇幻反派纯口头放狠话恐吓未遂（零实质身体越界、零屈服）→ B02
         elif fact.category == "harass_countered" or (
             fact.category in ("coercion_humiliation", "abduction_harass")
             and not has_real_violation
-            and (fact.mc_countered_cleanly or has_clean_counter)
+            and (fact.mc_countered_cleanly or has_clean_counter or is_verbal_threat_only)
         ) or (
             fact.mc_countered_cleanly
             and not has_real_violation
@@ -750,7 +814,13 @@ class RuleJudge:
         ):
             rule_id = "B02_REJECTED_OR_COUNTERED_HARASS"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
-            extra_notes.append("女主扇巴掌/明确冷拒或主角当场破局反杀清算（未发生实质身体越界或屈服），零憋屈，不计 S 级。")
+            if is_verbal_threat_only and not (fact.mc_countered_cleanly or has_clean_counter):
+                tag = "反派口头威胁 / 恐吓未遂（无实质身体越界）"
+                extra_notes.append(
+                    "【奇幻打斗防误杀】仅出现反派口头放狠话/言语恐吓，未证实发生实质身体越界或女方屈服，不判 S 级红线；可点开原段核验后续结局。"
+                )
+            else:
+                extra_notes.append("女主扇巴掌/明确冷拒或主角当场破局反杀清算（未发生实质身体越界或屈服），零憋屈，不计 S 级。")
         # 4. 精准保护规则 C：误认匿名网友/马甲（若实际对象是男主本人 → 明确标注绝非接盘、仅提示初期非男主不可）
         elif fact.category == "misidentified_chat":
             action_l = fact.action_or_attitude
@@ -988,7 +1058,10 @@ class RuleJudge:
                 continue
             text_x = f"{fx.action_or_attitude} {fx.event_outcome}".strip()
             # 一旦已发生实质身体越界（摸胸/脱衣/强吻等）或被迫屈服，绝不因事后反杀而撤销！
-            if _has_actual_violation_or_submission(text_x) or fx.is_no_penetration_borderline:
+            is_verbal_x = any(k in text_x for k in _VERBAL_THREAT_ONLY_MARKERS)
+            if _has_actual_violation_or_submission(text_x) or (
+                fx.is_no_penetration_borderline and not is_verbal_x
+            ):
                 continue
 
             for idx_y, fy in counter_facts:
