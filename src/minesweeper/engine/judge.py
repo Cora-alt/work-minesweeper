@@ -280,17 +280,94 @@ _PUBLIC_EXHIBITION_AUDIENCE_KW: tuple[str, ...] = (
 
 _PUBLIC_EXHIBITION_ACTION_KW: tuple[str, ...] = (
     "脱衣",
+    "脱光",
     "自慰",
     "露出",
+    "露内裤",
+    "展示内裤",
+    "掀裙",
     "展示胸部",
     "展示私处",
     "裸体",
+    "手淫",
+    "撸动",
+    "口交",
+    "吞精",
+    "颜射",
+    "射精",
+    "做爱",
+    "性交",
+    "骑乘",
+    "玩弄",
+    "肛交",
     "假阳具",
     "跳蛋",
     "性表演",
     "打赏",
     "高潮",
     "裸照",
+)
+
+# 线下公众场合 / 当着全班大伙面（含非男主男性围观）场景关键词
+_PUBLIC_CROWD_STAGE_KW: tuple[str, ...] = (
+    "在全班面前",
+    "当着全班",
+    "当着大家",
+    "当着大伙",
+    "暴露在大家面前",
+    "全班无视",
+    "全班围观",
+    "全班同学面前",
+    "当着全班同学",
+    "上课时",
+    "课堂上",
+    "班会前",
+    "众目睽睽",
+    "在众人面前",
+    "路人围观",
+    "当着外人",
+    "当着同学",
+    "在教室当众",
+    "当众做爱",
+    "当众性交",
+    "公然做爱",
+    "公然性爱",
+    "公开做爱",
+    "公开性爱",
+    "公开手淫",
+    "公开口交",
+)
+
+_PUBLIC_CROWD_VENUE_KW: tuple[str, ...] = (
+    "教室",
+    "班会",
+    "全班",
+    "大家",
+    "众人",
+    "路人",
+    "走廊",
+    "电车",
+    "街头",
+    "舞台",
+    "操场",
+    "泳池边",
+)
+
+_FEMALE_ONLY_SPACE_KW: tuple[str, ...] = (
+    "全班女生面前",
+    "全班女生",
+    "女厕所",
+    "女子更衣室",
+    "女生更衣室",
+)
+
+_PRIVATE_EMPTY_SPACE_KW: tuple[str, ...] = (
+    "无人在场",
+    "空教室",
+    "无人的教室",
+    "无人教室",
+    "仅限两人",
+    "只有两人",
 )
 
 _MC_ONLY_PRIVATE_KW: tuple[str, ...] = (
@@ -304,17 +381,108 @@ _MC_ONLY_PRIVATE_KW: tuple[str, ...] = (
 )
 
 
+def _detect_public_exhibition_mode(fact: AtomicFact) -> str:
+    """识别女主公众露出红线：返回 'livestream'（公开直播/福利姬）、'crowd'（上课时/当着全班大伙面公开性行为或露出）或 ''。"""
+    body_text = f"{fact.action_or_attitude} {fact.event_outcome} {fact.evidence_quote}".strip()
+    if not body_text:
+        return ""
+    has_lewd_act = any(k in body_text for k in _PUBLIC_EXHIBITION_ACTION_KW)
+    if not has_lewd_act:
+        return ""
+
+    # 1. 线上公开直播露出 / 福利姬卖肉（绝不因 non_mc_entity='无' 误放行）
+    if not (any(pk in body_text for pk in _MC_ONLY_PRIVATE_KW) and "向观众" not in body_text and "打赏" not in body_text):
+        if any(k in body_text for k in _PUBLIC_EXHIBITION_AUDIENCE_KW):
+            return "livestream"
+
+    # 2. 线下公众场合 / 当着全班或上课时公开做爱、口交、手淫、露出（涉及女主身体/情事暴露给非男主围观者）
+    if any(pv in body_text for pv in _PRIVATE_EMPTY_SPACE_KW):
+        return ""
+    explicit_crowd_kw = tuple(k for k in _PUBLIC_CROWD_STAGE_KW if k not in ("上课时", "课堂上"))
+    has_explicit_crowd = any(k in body_text for k in explicit_crowd_kw) or (
+        "当众" in body_text and any(v in body_text for v in _PUBLIC_CROWD_VENUE_KW)
+    )
+    has_in_class_kw = ("上课时" in body_text) or ("课堂上" in body_text)
+    if not has_explicit_crowd:
+        if not has_in_class_kw:
+            return ""
+        # 仅命中“课堂上/上课时”时，排除纯女性阵营私教示范（如全女巫课堂）或已明确判定纯属女主×男主放行的片段
+        if any(ex in body_text for ex in ("见习女巫", "属正常后宫爽点", "属女主×男主亲密互动，放行", "女巫课堂")):
+            return ""
+    # 明确仅在全班女生/女厕所/女子更衣室且未提及全班/大家/上课时/男生围观 → 不算非男主男性围观
+    in_female_only = any(fo in body_text for fo in _FEMALE_ONLY_SPACE_KW)
+    has_mixed_override = any(
+        mo in body_text
+        for mo in ("全班无视", "暴露在大家面前", "全班同学", "上课时", "课堂上", "班会前", "路人围观", "众目睽睽", "男生")
+    )
+    if in_female_only and not has_mixed_override:
+        return ""
+    return "crowd"
+
+
 def _is_public_exhibition_to_non_mc(fact: AtomicFact) -> bool:
-    """识别女主面向非男主网友/直播间观众进行的公开直播露出、自慰、打赏性表演（绝不因 non_mc_entity='无' 误放行）。"""
-    text = f"{fact.action_or_attitude} {fact.evidence_quote}".strip()
-    if not text:
+    return bool(_detect_public_exhibition_mode(fact))
+
+
+# 非男主美人计 / 诱导非男主脱裤 / 嘴唇逼近非男主生殖器 / 假装口交（即便以反制拍照为名，也绝不能降级 B02！）
+_NON_MC_HONEYTRAP_EXPLICIT_KW: tuple[str, ...] = (
+    "诱导脱裤",
+    "诱使脱裤",
+    "骗其脱裤",
+    "假装口交",
+    "假装要口交",
+    "假装侍奉",
+    "假装手淫",
+    "假装卖身",
+    "仙人跳",
+    "色诱非男主",
+)
+
+_NON_MC_GENITAL_APPROACH_RE = re.compile(
+    r"(嘴唇|唇|脸|手|口|舌).{0,10}(靠近|贴近|凑近|贴上|对着|逼近).{0,6}(肉棒|阴茎|鸡鸡|生殖器|下体|胯间)"
+)
+
+
+def _has_non_mc_genital_honeytrap(fact: AtomicFact, target_is_empty: bool) -> bool:
+    """识别女主诱导非男主男性脱裤暴露生殖器、嘴唇逼近非男主肉棒或假装口交拍照等美人计越界（无条件 S 级，严禁进 B02）。"""
+    if target_is_empty or fact.actual_target_is_mc:
         return False
-    # 明确仅发给男主本人或与男主视频通话的私密互动不算公开直播露出
-    if any(pk in text for pk in _MC_ONLY_PRIVATE_KW) and "向观众" not in text and "打赏" not in text:
+    full_blob = f"{fact.action_or_attitude} {fact.event_outcome} {fact.evidence_quote}".strip()
+    if not full_blob:
         return False
-    has_public_stage = any(k in text for k in _PUBLIC_EXHIBITION_AUDIENCE_KW)
-    has_lewd_act = any(k in text for k in _PUBLIC_EXHIBITION_ACTION_KW)
-    return has_public_stage and has_lewd_act
+    if any(k in full_blob for k in _NON_MC_HONEYTRAP_EXPLICIT_KW):
+        return True
+    if _NON_MC_GENITAL_APPROACH_RE.search(full_blob):
+        return True
+    if (
+        "脱裤" in full_blob
+        and any(g in full_blob for g in ("肉棒", "阴茎", "鸡鸡", "生殖器"))
+        and any(h in full_blob for h in ("靠近", "撅起嘴", "口交", "看着", "盯着", "拍照"))
+    ):
+        return True
+    return False
+
+
+_EMPTY_ENTITY_MARKERS: frozenset[str] = frozenset(
+    {"", "无", "未知", "自己", "镜子", "无（男主）", "无(男主)", "none", "null"}
+)
+
+
+def _extract_heroines_from_text(text: str, ledger: CharacterLedger | None) -> str:
+    """当 LLM 误把非男主男生名填进 female_char 时，从正文描述和账本中反查实际参与的女主名。"""
+    if not text or not ledger:
+        return ""
+    matched: list[str] = []
+    for cname, rec in ledger.characters.items():
+        if rec.role_tier not in ("core_heroine", "candidate_harem"):
+            continue
+        if "、" in cname:
+            continue
+        candidates = [cname, *rec.aliases]
+        if any(len(c.strip()) >= 2 and c.strip() in text for c in candidates):
+            if cname not in matched:
+                matched.append(cname)
+    return "、".join(matched[:4])
 
 
 # 后宫向预设（allow_mc_harem_intimacy=True）下，仅抱怨「男主不专一/开后宫/走 IF 线无配平」绝不判 S 级
@@ -671,14 +839,19 @@ class RuleJudge:
         """结合跨卷账本与防误杀/代入男主视角放行规则，对单条轨道一原子事实做确定性定级；纯误报返回 None。"""
         mc_set = mc_names if mc_names is not None else self._collect_mc_names(ledger)
         target_name = fact.non_mc_entity.strip()
-        target_is_empty = target_name in ("", "无", "未知", "自己", "镜子", "无（男主）", "无(男主)")
+        target_is_empty = target_name.lower() in _EMPTY_ENTITY_MARKERS
         target_is_mc = (
             fact.entity_species_gender == "mc"
             or (bool(target_name) and (target_name in mc_set or any(mc in target_name for mc in mc_set if len(mc) >= 2)))
         )
 
-        # 0A. 代入男主视角核心放行：女主与男主本人的亲密/擦边/发糖/念旧男主/男主开后宫绝不是雷点！
-        if target_is_mc and fact.category in (
+        public_exhibition_mode = _detect_public_exhibition_mode(fact)
+        is_public_exhibition = bool(public_exhibition_mode)
+        combined_text_early = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+
+        # 0A. 代入男主视角核心放行：女主与男主本人的私密亲密/擦边/发糖/念旧男主绝不是雷点；
+        #     但若属于「上课时/当着全班大伙面公开做爱或露出」或「公开直播露出」，绝不因对象是男主而放行！
+        if target_is_mc and not is_public_exhibition and fact.category in (
             "intimacy_boundary",
             "visual_body_boundary",
             "candidate_entanglement",
@@ -689,15 +862,49 @@ class RuleJudge:
         ):
             return None
 
-        is_public_exhibition = _is_public_exhibition_to_non_mc(fact)
-
-        # 0B. 必须存在明确非男主第三者的类别：若 non_mc_entity 为空/"无"且不属于公开直播露出，属于女主独处或仅涉及男主，直接放行！
+        # 0B. 必须存在明确非男主第三者的类别：若 non_mc_entity 为空/"无"且不属于公众露出，属于女主独处或仅涉及女主×男主互动，直接放行！
         if target_is_empty and not is_public_exhibition and fact.category in (
             "intimacy_boundary",
             "visual_body_boundary",
             "candidate_entanglement",
         ):
             return None
+
+        # 0B-2. 女主逆推/女S情趣仅对男主本人展开（non_mc_entity 为空且非公众场合、无非男主男性介入）→ 严禁误判 S10 偏爱非男主或 A05 百合！
+        if target_is_empty and not is_public_exhibition:
+            if fact.category == "favoritism_double_standard" and (
+                "非对非男主越界" in combined_text_early
+                or (
+                    "男主" in combined_text_early
+                    and not any(
+                        m in combined_text_early
+                        for m in ("前男友", "男配", "贵族", "学长", "黄毛", "其他男", "别的男", "陌生男", "反派", "路人男", "外人")
+                    )
+                )
+            ):
+                return None
+            if fact.category in ("coercion_humiliation", "abduction_harass") and (
+                any(
+                    mc_act in combined_text_early
+                    for mc_act in (
+                        "按住男主",
+                        "强迫男主",
+                        "要挟男主",
+                        "男主被迫",
+                        "对男主的强制",
+                        "男主被强制",
+                        "男主被脱裤",
+                        "让男主贴",
+                        "供男主观看",
+                        "向男主展示",
+                    )
+                )
+                and not any(
+                    m in combined_text_early
+                    for m in ("非男主男性", "男配", "黄毛", "陌生男", "路人男", "死囚", "混混", "跟踪狂")
+                )
+            ):
+                return None
 
         # 0C. 女主恋恋不忘/等待/倒追的是男主本人（且未涉及其他男性）→ 放行，不算前任/白月光雷点
         if target_is_empty and fact.category == "ex_or_substitute":
@@ -706,14 +913,43 @@ class RuleJudge:
             if not any(m in action for m in other_male_markers):
                 return None
 
+        # 0D-0. 绝对硬红线：女主诱导非男主男性脱裤暴露生殖器、嘴唇逼近非男主肉棒或假装口交拍照（美人计/仙人跳）→ 无条件 S02，绝禁进 B02！
+        if not target_is_mc and _has_non_mc_genital_honeytrap(fact, target_is_empty):
+            rid_ht = "S02_NON_MC_INTIMACY"
+            sev_ht, _ = self._lookup_rule_meta(rid_ht, "S")
+            fc_out = fact.female_char
+            if _same_entity_name(fc_out, target_name) or fc_out.strip().lower() in _EMPTY_ENTITY_MARKERS:
+                inferred_fc = _extract_heroines_from_text(
+                    f"{fact.action_or_attitude} {fact.evidence_quote}", ledger
+                )
+                if inferred_fc:
+                    fc_out = inferred_fc
+            detail_ht = fact.action_or_attitude.strip()
+            if fact.event_outcome.strip() and fact.event_outcome.strip() not in detail_ht:
+                detail_ht = f"{detail_ht} 【最终结果】{fact.event_outcome.strip()}"
+            return RuleHit(
+                rule_id=rid_ht,
+                severity=sev_ht,
+                spoiler_free_tag="非男主越界 / 诱脱裤·逼近非男主生殖器（美人计/假装口交）",
+                source_track="track1_text",
+                chapter_or_ref=fact.chapter,
+                media_scope="local_text",
+                female_char=fc_out,
+                non_mc_entity=target_name,
+                detail_summary=detail_ht,
+                evidence_quote=fact.evidence_quote,
+                verification_status="verified",
+                extra_note="触发三档硬红线：女主诱导非男主男性脱裤暴露生殖器并贴近/假装口交，即便以拍照反制或美人计为名亦绝不放行、严禁降级 B02！",
+            )
+
         # 0D-1. 纯战斗伤害/物理武器贯穿（如鱼叉贯穿濒死）、女主打反派、反派拷打男配等零性意味剧情 → 放行不判雷！
         if _is_non_sexual_combat_or_irrelevant(fact):
             return None
 
-        # 0D-2. 确定性防误报与同性降级：对象同为女性（非伪娘/非男性）！
+        # 0D-2. 确定性防误报与同性降级：对象同为女性（非伪娘/非男性，且必须存在明确的非男主女性对象，避免 ent='无' 误标女女百合）！
         #   - 纯日常闺蜜/无性意味女女打斗囚禁 → 直接放行；
         #   - 若含明显女女/百合向色情羞辱或旧情（如高跟鞋踩胸舔唇、百合侍奉、女女前任）→ 降级为 A05 同性提示，绝不按非男主男性越界判 S 级！
-        target_is_female = _is_female_perpetrator_or_partner(
+        target_is_female = (not target_is_empty) and _is_female_perpetrator_or_partner(
             fact, target_name, self._is_female_entity(target_name, ledger)
         )
         if target_is_female and fact.category in (
@@ -867,13 +1103,21 @@ class RuleJudge:
                     rule_id = fact.suggested_rule_id
             if not rule_id:
                 rule_id = "A01_PEEPING_GROPING_FANSERVICE"
-            # 公开直播露出/自慰打赏给非男主观众看 → 哪怕初标为 visual_body_boundary(A01)，也强制升格为 S02 主动露出红线！
-            if is_public_exhibition and fact.category in ("visual_body_boundary", "intimacy_boundary"):
+            # 公开直播露出 / 线下当着全班大伙面公开做爱或露出 → 强制升格为 S02 主动/公众露出红线！
+            if is_public_exhibition and fact.category in (
+                "visual_body_boundary",
+                "intimacy_boundary",
+                "coercion_humiliation",
+                "abduction_harass",
+                "favoritism_double_standard",
+            ):
                 rule_id = "S02_NON_MC_INTIMACY"
             # 确定为女主（非纯路人）且与非男主发生实质性行为 → 无条件顶格 S 级大便，严禁降级为 A 级！
             heroine_non_mc_sex = (
                 final_tier != "side_female"
                 and not fact.actual_target_is_mc
+                and not target_is_empty
+                and not target_is_mc
                 and _has_heroine_non_mc_sex(combined_text, target_name)
             )
             if heroine_non_mc_sex and self._lookup_rule_meta(rule_id, "A")[0] != "S":
@@ -882,8 +1126,14 @@ class RuleJudge:
             if heroine_non_mc_sex and sev == "S":
                 extra_notes.append("触发最高铁律：确定为女主且与非男主发生实质性行为，无条件定性为 S 级核爆红线。")
             if is_public_exhibition and rule_id == "S02_NON_MC_INTIMACY":
-                tag = "公开直播露出 / 自慰卖肉给非男主观众"
-                extra_notes.append("触发三档主动露出红线：面向公开直播间观众/陌生网友脱衣露出、自慰或接受打赏性表演，严禁放行。")
+                if public_exhibition_mode == "crowd":
+                    tag = "公众场合露出 / 当众性行为（非男主围观）"
+                    extra_notes.append(
+                        "触发三档公众露出红线：虽互动对象包含男主，但场景处于上课时/班会前/当着全班或公众围观下进行性行为或露出，涉及女主身体与情事暴露于非男主面前。"
+                    )
+                else:
+                    tag = "公开直播露出 / 自慰卖肉给非男主观众"
+                    extra_notes.append("触发三档主动露出红线：面向公开直播间观众/陌生网友脱衣露出、自慰或接受打赏性表演，严禁放行。")
 
             if fact.involves_non_human_male and not self.rules.user_profile.exemptions.exempt_non_human_males:
                 extra_notes.append("触发禁豁免红线：对象为雄性非人/式神/使魔，严禁豁免。")
@@ -900,8 +1150,8 @@ class RuleJudge:
             detail_summary = f"{detail_summary} 【最终结果】{outcome_txt}"
 
         non_mc_out = fact.non_mc_entity
-        if is_public_exhibition and target_is_empty:
-            non_mc_out = "直播间观众 / 公开网友"
+        if is_public_exhibition and (target_is_empty or target_is_mc):
+            non_mc_out = "全班同学 / 公众围观者" if public_exhibition_mode == "crowd" else "直播间观众 / 公开网友"
         if rule_id == "A04_MISIDENTIFIED_LEWD_CHAT" and (
             fact.actual_target_is_mc or "绝非男主接盘" in " ".join(extra_notes)
         ):
@@ -1043,7 +1293,9 @@ class RuleJudge:
                 or f.mc_countered_cleanly
                 or any(k in f"{f.action_or_attitude} {f.event_outcome}" for k in _CLEAN_COUNTER_MARKERS)
             )
+            and f.non_mc_entity.strip().lower() not in _EMPTY_ENTITY_MARKERS
             and not _has_actual_violation_or_submission(f"{f.action_or_attitude} {f.event_outcome}")
+            and not _has_non_mc_genital_honeytrap(f, False)
             and not f.is_no_penetration_borderline
         ]
         if not counter_facts:
@@ -1055,6 +1307,10 @@ class RuleJudge:
 
         for idx_x, fx in enumerate(facts):
             if fx.category not in ("coercion_humiliation", "abduction_harass"):
+                continue
+            if fx.non_mc_entity.strip().lower() in _EMPTY_ENTITY_MARKERS:
+                continue
+            if _detect_public_exhibition_mode(fx):
                 continue
             text_x = f"{fx.action_or_attitude} {fx.event_outcome}".strip()
             # 一旦已发生实质身体越界（摸胸/脱衣/强吻等）或被迫屈服，绝不因事后反杀而撤销！

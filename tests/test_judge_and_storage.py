@@ -9,6 +9,8 @@ from minesweeper.engine.judge import RuleJudge
 from minesweeper.models import (
     AtomicFact,
     AuthorReputationSummary,
+    CharacterLedger,
+    CharacterRecord,
     CharacterUpdate,
     ChunkExtractionOutput,
     WebAuditResult,
@@ -701,6 +703,110 @@ def test_fantasy_villain_verbal_trash_talk_not_s_while_real_tearing_stays_s() ->
     assert rep_real.verdict == "RED"
     assert len(rep_real.s_hits) == 1
     assert rep_real.s_hits[0].rule_id == "S04_COERCION_MOLESTATION"
+
+
+def test_honeytrap_fake_oral_and_classroom_public_exhibition_are_s_while_mc_femdom_play_is_not_s10() -> None:
+    """图一美人计诱脱裤+嘴唇逼近非男主肉棒铁打 S02；上课时/当着全班做爱露出抓 S02；图二私下掀裙给男主看情趣不误判 S10/女女百合！"""
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    ledger = CharacterLedger(
+        work_title="校园测试",
+        characters={
+            "岛牧涉": CharacterRecord(canonical_name="岛牧涉", role_tier="mc", entity_species_gender="mc"),
+            "日高玲奈": CharacterRecord(
+                canonical_name="日高玲奈", role_tier="core_heroine", entity_species_gender="female_human", aliases=["玲奈"]
+            ),
+            "苫前杏实": CharacterRecord(
+                canonical_name="苫前杏实", role_tier="candidate_harem", entity_species_gender="female_human", aliases=["杏实"]
+            ),
+            "置户美森": CharacterRecord(
+                canonical_name="置户美森", role_tier="candidate_harem", entity_species_gender="female_human", aliases=["美森"]
+            ),
+        },
+    )
+
+    # 1. 图一场景：即便 LLM 错归 harass_countered 且把两个男生名填进 female_char，诱脱裤+嘴唇靠近肉棒假装口交也必须顶格 S02！
+    f_honeytrap = AtomicFact(
+        female_char="天卖同学、标津同学",
+        non_mc_entity="天卖同学、标津同学",
+        entity_species_gender="male_human",
+        female_role_hint="candidate_harem",
+        category="harass_countered",
+        suggested_rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+        action_or_attitude="天卖和标津两名男生在女厕所被玲奈和杏实诱导脱裤，玲奈和杏实假装要口交，实则由美森拍照要挟。",
+        event_outcome="玲奈和杏实以拍照要挟成功（照片虽删但口头威胁保留），天卖和标津被吓退，未发生实质身体越界。",
+        evidence_quote="玲奈同学和杏实同学的嘴唇靠近了肉棒。她们像接吻一样撅起嘴唇。",
+        chapter="17.杏实",
+    )
+    rep_ht = judge.judge(work_title="美人计假装口交测试", atomic_facts=[f_honeytrap], ledger=ledger)
+    assert rep_ht.verdict == "RED"
+    assert len(rep_ht.s_hits) == 1
+    assert len(rep_ht.b_hits) == 0
+    assert rep_ht.s_hits[0].rule_id == "S02_NON_MC_INTIMACY"
+    assert "日高玲奈" in rep_ht.s_hits[0].female_char and "苫前杏实" in rep_ht.s_hits[0].female_char
+
+    # 2. 图二场景：美森掀裙给男主看、女主逆推玩弄男主（无非男主男性在场）→ 绝不误判 S10 偏爱非男主，也不误标 A05 女女百合！
+    f_mc_play_1 = AtomicFact(
+        female_char="置户美森",
+        non_mc_entity="无",
+        entity_species_gender="female_human",
+        female_role_hint="candidate_harem",
+        category="favoritism_double_standard",
+        suggested_rule_id="S10_DOUBLE_STANDARD_FAVORITISM",
+        action_or_attitude="美森在玲奈命令下主动掀起裙子向男主展示橙色内裤，随后玲奈与杏实按住男主脱裤玩弄并拍照要挟。此为女主对男主主动露出，非对非男主越界。",
+        event_outcome="三人拍下男主裸露照后离开。",
+        chapter="1.契机",
+    )
+    f_mc_play_2 = AtomicFact(
+        female_char="日高玲奈",
+        non_mc_entity="无",
+        entity_species_gender="female_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="玲奈与杏实按住男主脱其裤子玩弄其生殖器，命令美森掀裙露内裤供男主观看，构成对男主的强制猥亵。",
+        chapter="1.契机",
+    )
+    rep_play = judge.judge(work_title="女S逆推男主情趣测试", atomic_facts=[f_mc_play_1, f_mc_play_2], ledger=ledger)
+    assert rep_play.verdict == "GREEN"
+    assert len(rep_play.s_hits) == 0
+    assert len(rep_play.a_hits) == 0
+
+    # 3. 公众露出场景：班会前/上课时当着全班面公开手淫颜射或口交吞精（即便对象是男主、non_mc_entity='无'）→ 必须抓成 S02 公众露出！
+    f_class_public_1 = AtomicFact(
+        female_char="日高玲奈",
+        non_mc_entity="无",
+        entity_species_gender="female_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="次日班会前，玲奈与杏实再次在教室内按住男主，命令美森脱其裤子并当众手淫至射精，玲奈与杏实亦向男主展示内裤。",
+        event_outcome="男主在教室内被强制手淫射精，美森被颜射哭泣，全班无视。",
+        evidence_quote="然后，我的小鸡鸡今天也暴露在大家面前。",
+        chapter="2.阳痿，好逊",
+    )
+    f_class_public_2 = AtomicFact(
+        female_char="置户美森",
+        non_mc_entity="无",
+        entity_species_gender="mc",
+        female_role_hint="candidate_harem",
+        category="intimacy_boundary",
+        suggested_rule_id="S02_NON_MC_INTIMACY",
+        action_or_attitude="上课时美森被玲奈命令握住男主阴茎撸动，最终用嘴接住男主射出的精液并吞下。",
+        chapter="7.换座位",
+    )
+    rep_pub = judge.judge(
+        work_title="教室当众性行为公众露出测试",
+        atomic_facts=[f_class_public_1, f_class_public_2],
+        ledger=ledger,
+    )
+    assert rep_pub.verdict == "RED"
+    assert len(rep_pub.s_hits) == 2
+    assert all(h.rule_id == "S02_NON_MC_INTIMACY" for h in rep_pub.s_hits)
+    assert all("公众场合露出" in h.spoiler_free_tag for h in rep_pub.s_hits)
+    assert all("全班同学" in h.non_mc_entity for h in rep_pub.s_hits)
+
 
 
 
