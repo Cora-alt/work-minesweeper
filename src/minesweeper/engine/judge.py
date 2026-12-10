@@ -381,6 +381,153 @@ def _is_pure_mc_harem_non_monogamy(text: str, non_mc_entity: str = "") -> bool:
     return any(k in text for k in _MC_HAREM_COMPLAINT_MARKERS)
 
 
+# 纯奇幻/动作战斗伤害或非性意味冲突关键词（无任何性/色情意味时，严禁误判成 S04/S05 凌辱！）
+_COMBAT_INJURY_MARKERS: tuple[str, ...] = (
+    "鱼叉",
+    "贯穿伤",
+    "贯穿",
+    "斩断",
+    "刀剑",
+    "长矛",
+    "枪伤",
+    "濒死",
+    "激战",
+    "突袭",
+    "围杀",
+    "殒命",
+    "战死",
+    "决斗俘获",
+    "未碰她分毫",
+    "魔力回路",
+    "夺取烙印",
+    "背刺挚友",
+    "非性意味",
+    "非性猥亵",
+    "对非女主男性的暴力虐待",
+    "对欺诈店主的惩罚",
+)
+
+# 明确具备性/色情/身体敏感部位意味的关键词（用于区分纯战斗打架 vs 色情/百合向羞辱）
+_SEXUAL_OR_LEWD_MARKERS: tuple[str, ...] = (
+    "性关系",
+    "性行为",
+    "性爱",
+    "性交",
+    "做爱",
+    "强奸",
+    "轮奸",
+    "性奴",
+    "卖淫",
+    "脱衣",
+    "扒光",
+    "扒衣",
+    "裸体",
+    "下体",
+    "私处",
+    "乳房",
+    "胸脯",
+    "摸胸",
+    "揉胸",
+    "袭胸",
+    "内裤",
+    "猥亵",
+    "口舌侍奉",
+    "舔舐",
+    "舔脚",
+    "吮吸",
+    "舔唇",
+    "蜜汁",
+    "骑脸",
+    "舌环",
+    "按摩棒",
+    "高潮",
+    "精液",
+    "上床",
+    "强行占有",
+    "迷醉之夜",
+    "肉体关系",
+    "包养",
+    "摸大腿",
+    "撕扯其裙摆",
+    "强吻",
+    "诱惑",
+)
+
+# 女性身份指示词（用于识别同性女女互动/女反派；若出现伪娘/男娘/男巫则视为男性不降级）
+_FEMALE_ENTITY_TEXT_MARKERS: tuple[str, ...] = (
+    "（女）",
+    "(女)",
+    "女巫",
+    "魔女",
+    "修女",
+    "女仆",
+    "女王",
+    "圣女",
+    "女皇",
+    "学姐",
+    "学妹",
+    "妹妹",
+    "姐姐",
+)
+
+_FEMBOY_OR_MALE_OVERRIDE_MARKERS: tuple[str, ...] = (
+    "伪娘",
+    "男娘",
+    "男巫",
+    "男的",
+    "其实是男",
+    "生理男性",
+    "雄性",
+    "扶她",
+    "长着阳具",
+)
+
+
+def _is_non_sexual_combat_or_irrelevant(fact: AtomicFact) -> bool:
+    """过滤纯奇幻战斗重伤（如鱼叉贯穿、魔法决斗战死）、女主惩罚反派、反派拷打男配等零性意味误报。"""
+    text = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    if not text:
+        return False
+    # 明确写明“非男主本人送女或龟男行为 / 非送女”的误报 mc_collapse
+    if fact.category == "mc_collapse" and any(
+        k in text for k in ("非男主本人送女", "非送女", "反派伪造男主留言", "非男主龟男")
+    ):
+        return True
+    # 受害方不是女性（如反派绑架/拷打男配角）
+    if fact.female_char.strip() in ("", "无", "未知") and fact.category in (
+        "coercion_humiliation",
+        "abduction_harass",
+    ):
+        return True
+    if any(k in text for k in ("对非女主男性的暴力虐待", "对男主亲友的胁迫", "对欺诈店主的惩罚")):
+        return True
+    # 纯战斗伤害 / 物理武器贯穿 / 阵营战死，且完全不含性/敏感部位意味
+    if fact.category in ("coercion_humiliation", "abduction_harass", "intimacy_boundary", "visual_body_boundary"):
+        has_combat = any(k in text for k in _COMBAT_INJURY_MARKERS)
+        has_sexual = any(k in text for k in _SEXUAL_OR_LEWD_MARKERS)
+        if has_combat and not has_sexual:
+            return True
+    return False
+
+
+def _is_female_perpetrator_or_partner(
+    fact: AtomicFact,
+    target_name: str,
+    ledger_is_female: bool,
+) -> bool:
+    """判断交互/施害对象是否同为女性（排除伪娘/男娘/男巫/生理男性；排除'非雄性'误触发）。"""
+    check_blob = f"{target_name} {fact.action_or_attitude[:80]}".replace("非雄性", "")
+    if any(m in check_blob for m in _FEMBOY_OR_MALE_OVERRIDE_MARKERS):
+        return False
+    if fact.entity_species_gender == "female_human" or ledger_is_female:
+        return True
+    if target_name and any(fk in target_name for fk in _FEMALE_ENTITY_TEXT_MARKERS):
+        return True
+    if any(fk in fact.action_or_attitude for fk in ("（女）", "(女)", "对象为女性", "偷窥者为女性", "对方为女性")):
+        return True
+    return False
+
+
 def _strip_paren_gloss(name: str) -> str:
     return re.sub(r"[（(].*$", "", (name or "").strip()).strip()
 
@@ -501,12 +648,51 @@ class RuleJudge:
             if not any(m in action for m in other_male_markers):
                 return None
 
-        # 0D. 确定性防误报：纯女性朋友/后宫姐妹之间的互动不是“与具名男配/非男主男性越界”
-        if fact.category in ("candidate_entanglement", "intimacy_boundary") and (
-            fact.entity_species_gender == "female_human"
-            or self._is_female_entity(target_name, ledger)
-        ):
+        # 0D-1. 纯战斗伤害/物理武器贯穿（如鱼叉贯穿濒死）、女主打反派、反派拷打男配等零性意味剧情 → 放行不判雷！
+        if _is_non_sexual_combat_or_irrelevant(fact):
             return None
+
+        # 0D-2. 确定性防误报与同性降级：对象同为女性（非伪娘/非男性）！
+        #   - 纯日常闺蜜/无性意味女女打斗囚禁 → 直接放行；
+        #   - 若含明显女女/百合向色情羞辱或旧情（如高跟鞋踩胸舔唇、百合侍奉、女女前任）→ 降级为 A05 同性提示，绝不按非男主男性越界判 S 级！
+        target_is_female = _is_female_perpetrator_or_partner(
+            fact, target_name, self._is_female_entity(target_name, ledger)
+        )
+        if target_is_female and fact.category in (
+            "candidate_entanglement",
+            "intimacy_boundary",
+            "visual_body_boundary",
+            "coercion_humiliation",
+            "abduction_harass",
+            "ex_or_substitute",
+            "cheating_ntr",
+        ):
+            combined_f = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+            has_lewd_yuri = any(k in combined_f for k in _SEXUAL_OR_LEWD_MARKERS)
+            # 口头威胁未实施身体动作，或明确标注女女无害走光放行，或完全无性意味的女女打斗/阴谋/闺蜜互动 → 直接放行
+            if (
+                not has_lewd_yuri
+                or any(k in combined_f for k in ("未实施实际身体", "未碰她分毫", "非性意味", "意外走光", "放行"))
+                or fact.category == "candidate_entanglement"
+            ):
+                return None
+            # 含明确百合/女女向色情羞辱或肉体旧情 → 降级为 A 级同性提示（非男性越界，不判 S 级死刑）
+            rid_y = "A05_LATE_POLARIZATION_RISK"
+            sev_y, _ = self._lookup_rule_meta(rid_y, "A")
+            return RuleHit(
+                rule_id=rid_y,
+                severity=sev_y,
+                spoiler_free_tag="女女 / 百合向擦边或羞辱（同性，非男性越界）",
+                source_track="track1_text",
+                chapter_or_ref=fact.chapter,
+                media_scope="local_text",
+                female_char=fact.female_char,
+                non_mc_entity=f"{target_name}（女）" if target_name and "女" not in target_name else target_name,
+                detail_summary=fact.action_or_attitude.strip(),
+                evidence_quote=fact.evidence_quote,
+                verification_status="verified",
+                extra_note="【同性降级说明】施害/互动对象同为女性（并非非男主男性或伪娘），已从 S 级降级为 A 级女女/百合向提示，供读者按自身口味评估。",
+            )
 
         # 0E. 确定性防误报：“对男主娇、对其他男性排斥拒绝”是纯爱正向排他，绝不是“对人娇对主傲”
         if fact.category == "attitude_double_standard" and any(

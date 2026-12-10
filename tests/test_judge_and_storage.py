@@ -583,6 +583,62 @@ def test_harem_mc_non_monogamy_not_s_and_heroine_non_mc_sex_always_s() -> None:
     assert rep_sex.s_hits[0].rule_id == "S02_NON_MC_INTIMACY"
 
 
+def test_combat_injury_filtered_and_female_on_female_downgraded_except_femboy() -> None:
+    """纯奇幻战斗贯穿伤（鱼叉贯穿等）不判雷；同为女性高跟鞋踩胸降级为 A 级同性提示；若是伪娘/生理男性仍保持 S 级！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. 鱼叉贯穿纯战斗重伤 → 彻底过滤，0 S / 0 A
+    f_harpoon = AtomicFact(
+        female_char="莎朗",
+        non_mc_entity="溺亡女巫",
+        entity_species_gender="non_human_male",
+        female_role_hint="core_heroine",
+        category="abduction_harass",
+        suggested_rule_id="S05_ABDUCTION_TRAIN_HARASS",
+        action_or_attitude="溺亡女巫用鱼叉贯穿莎朗身躯，造成胸腹贯穿伤，莎朗濒死。",
+        chapter="第234章",
+    )
+    rep_combat = judge.judge(work_title="战斗重伤过滤测试", atomic_facts=[f_harpoon])
+    assert rep_combat.verdict == "GREEN"
+    assert len(rep_combat.s_hits) == 0
+    assert len(rep_combat.a_hits) == 0
+
+    # 2. 同为女性（female_human）高跟鞋踩胸舔唇 → 降级为 A 级女女/百合向提示，不判 S 级
+    f_female_heel = AtomicFact(
+        female_char="莎朗",
+        non_mc_entity="黛拉",
+        entity_species_gender="female_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="黛拉以高跟鞋反复踩踏莎朗胸脯，感受鞋底传来的乳房触感并舔唇，将手指探入其口中。",
+        chapter="第156章",
+    )
+    rep_yuri = judge.judge(work_title="女女降级测试", atomic_facts=[f_female_heel])
+    assert rep_yuri.verdict == "YELLOW"
+    assert len(rep_yuri.s_hits) == 0
+    assert len(rep_yuri.a_hits) == 1
+    assert "同性，非男性越界" in rep_yuri.a_hits[0].spoiler_free_tag
+
+    # 3. 如果穿高跟鞋的是伪娘（生理男性）→ 绝不降级，依然保持 S 级！
+    f_femboy_heel = AtomicFact(
+        female_char="莎朗",
+        non_mc_entity="黛拉（伪娘）",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="伪娘黛拉以高跟鞋反复踩踏莎朗胸脯并舔唇羞辱。",
+        chapter="第156章",
+    )
+    rep_femboy = judge.judge(work_title="伪娘保底S测试", atomic_facts=[f_femboy_heel])
+    assert rep_femboy.verdict == "RED"
+    assert len(rep_femboy.s_hits) == 1
+    assert rep_femboy.s_hits[0].rule_id == "S04_COERCION_MOLESTATION"
+
+
+
 
 
 

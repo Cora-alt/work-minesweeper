@@ -512,7 +512,7 @@ def _extract_non_mc_links(hits: list[RuleHit], report: AuditReport, char_name: s
     counts: dict[str, int] = {}
     max_sev: dict[str, str] = {}
     skip = {"", "无", "未知", "自己", "男主", "男主本人", "无（男主）", "无(男主)"}
-    female_markers = ("女性", "闺蜜", "姐妹", "女同学", "女同事", "女生")
+    female_markers = ("女性", "闺蜜", "姐妹", "女同学", "女同事", "女生", "（女）", "(女)")
 
     known_female_names: set[str] = set()
     if report.summary_dossier:
