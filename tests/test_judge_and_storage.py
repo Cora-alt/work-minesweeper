@@ -286,3 +286,303 @@ def test_mc_self_interaction_and_female_friend_filtered_out() -> None:
     assert len(report.s_hits) == 0
     assert len(report.a_hits) == 0
 
+
+def test_coercion_slap_back_and_split_counter_reconciled_to_b02() -> None:
+    """要挟未遂被女主一巴掌打回去叫滚，或同章/跨块拆成 S04+B02 被男主反杀破局，绝不误判 S 级！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. 女主一巴掌打过去叫他滚（即使反派口头威胁要求脱衣，但未实际发生且当场被扇巴掌拒绝）
+    slap_fact = AtomicFact(
+        female_char="女主甲",
+        non_mc_entity="反派学长",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="反派学长拿把柄威胁女主脱衣并逼迫交往，女主当场一巴掌打过去叫他滚。",
+        event_outcome="女主一巴掌甩过去严词冷拒，反派灰溜溜离开，未遂。",
+        chapter="第3章",
+        chunk_index=0,
+    )
+    rep_slap = judge.judge(work_title="甩巴掌反杀测试", atomic_facts=[slap_fact])
+    assert rep_slap.verdict == "GREEN"
+    assert len(rep_slap.s_hits) == 0
+    assert len(rep_slap.b_hits) == 1
+    assert rep_slap.b_hits[0].rule_id == "B02_REJECTED_OR_COUNTERED_HARASS"
+    assert "【最终结果】" in rep_slap.b_hits[0].detail_summary
+
+    # 2. 《青梅竹马找我做恋爱咨询》真实拆条场景：同块拆出 S04(没写结局) + B02(男主反杀删照)
+    f_threat = AtomicFact(
+        female_char="雏形栞",
+        non_mc_entity="西村",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="西村以偷拍到的照片为把柄要挟雏形，提出一打席决胜负，若雏形输则要与其交往。",
+        chapter="序章 Part 3/3",
+        chunk_index=3,
+        evidence_quote="『向老师揭发也可以，不揭发也可以。全都由我的心情决定』西村把手机屏幕给她看。",
+    )
+    f_counter = AtomicFact(
+        female_char="雏形栞",
+        non_mc_entity="西村（棒球部前辈）",
+        female_role_hint="core_heroine",
+        category="harass_countered",
+        suggested_rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+        action_or_attitude="男主主动提出一打席决胜负并安全打获胜，勾销全部条件，西村删除照片，零憋屈反杀。",
+        mc_countered_cleanly=True,
+        chapter="序章 Part 3/3",
+        chunk_index=3,
+    )
+    rep_split = judge.judge(work_title="恋爱咨询回归", atomic_facts=[f_threat, f_counter])
+    assert rep_split.verdict == "GREEN"
+    assert len(rep_split.s_hits) == 0
+    assert len(rep_split.b_hits) == 1
+    assert rep_split.b_hits[0].rule_id == "B02_REJECTED_OR_COUNTERED_HARASS"
+    assert "西村把手机屏幕给她看" in rep_split.b_hits[0].evidence_quote
+
+    # 3. 跨块悬念反杀：Chunk 2 末尾放狠话要挟，Chunk 3 开头男主破局反杀
+    f_c2 = AtomicFact(
+        female_char="女主乙",
+        non_mc_entity="反派贵族",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="反派贵族拿家族债务威胁女主若不答应婚约就搞垮她家。",
+        event_outcome="本块结尾悬念待续",
+        chapter="第12章",
+        chunk_index=2,
+    )
+    f_c3 = AtomicFact(
+        female_char="女主乙",
+        non_mc_entity="反派贵族",
+        female_role_hint="core_heroine",
+        category="harass_countered",
+        suggested_rule_id="B02_REJECTED_OR_COUNTERED_HARASS",
+        action_or_attitude="男主次日当众揭穿债务骗局并反杀反派贵族，彻底化解威胁。",
+        mc_countered_cleanly=True,
+        chapter="第13章",
+        chunk_index=3,
+    )
+    rep_cross = judge.judge(work_title="跨块反杀测试", atomic_facts=[f_c2, f_c3])
+    assert rep_cross.verdict == "GREEN"
+    assert len(rep_cross.s_hits) == 0
+    assert len(rep_cross.b_hits) == 1
+
+
+def test_real_coercion_violation_or_submission_remains_s_even_if_later_countered() -> None:
+    """安全底线回归：若已实际发生肢体摸胸/脱衣或女方被迫屈服履约，哪怕事后男主反杀也必须维持 S 级！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # Subcase A: 反派实际摸胸得手后才被男主打跑
+    f_groped = AtomicFact(
+        female_char="女主丙",
+        non_mc_entity="反派老师",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="反派老师以成绩把柄要挟并在办公室强行摸胸，随后男主冲进来将反派打跑。",
+        mc_countered_cleanly=True,
+        chapter="第20章",
+        chunk_index=4,
+    )
+    rep_a = judge.judge(work_title="真实越界测试", atomic_facts=[f_groped])
+    assert rep_a.verdict == "RED"
+    assert len(rep_a.s_hits) == 1
+    assert rep_a.s_hits[0].rule_id == "S04_COERCION_MOLESTATION"
+
+    # Subcase B: 女方因把柄被迫屈服答应私下赴约（即使后一块有 B02）
+    f_submit = AtomicFact(
+        female_char="女主丁",
+        non_mc_entity="黄毛学长",
+        female_role_hint="core_heroine",
+        category="coercion_humiliation",
+        suggested_rule_id="S04_COERCION_MOLESTATION",
+        action_or_attitude="女主因把柄被迫屈服答应隐瞒男主单独赴约。",
+        chapter="第25章",
+        chunk_index=5,
+    )
+    f_later = AtomicFact(
+        female_char="女主丁",
+        non_mc_entity="黄毛学长",
+        female_role_hint="core_heroine",
+        category="harass_countered",
+        action_or_attitude="后续男主赶到现场解围。",
+        mc_countered_cleanly=True,
+        chapter="第26章",
+        chunk_index=6,
+    )
+    rep_b = judge.judge(work_title="被迫屈服测试", atomic_facts=[f_submit, f_later])
+    assert rep_b.verdict == "RED"
+    assert len(rep_b.s_hits) == 1
+
+
+def test_mc_masked_identity_reconciled_to_a04_not_s07_takeover() -> None:
+    """男主匿名网友/超能力马甲剧情：绝不误标成陌生人或男主接盘，仅标 A04 提示初期并非非男主不可；真实前男友 S07 仍铁面保底！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. 前文已确认匿名推特账号实为男主本人；后文女主回忆“那个拥有超能力的混蛋”上传推特视频 -> 自动纠偏为 A04（绝非 S07 接盘）
+    f_early = AtomicFact(
+        female_char="韩熙珍",
+        non_mc_entity="无",
+        female_role_hint="core_heroine",
+        category="misidentified_chat",
+        suggested_rule_id="A04_MISIDENTIFIED_LEWD_CHAT",
+        action_or_attitude="韩熙珍误以为匿名推特网友是陌生人，按其指令自慰并发送私密照；实际对象为男主本人。",
+        actual_target_is_mc=True,
+        chapter="第125章",
+        chunk_index=18,
+    )
+    f_recall = AtomicFact(
+        female_char="韩熙珍",
+        non_mc_entity="那个混蛋（拥有超能力的男性）",
+        female_role_hint="core_heroine",
+        category="promiscuous_past",
+        suggested_rule_id="S07_PROMISCUOUS_PAST_TAKEOVER",
+        action_or_attitude="韩熙珍回忆过去被一个拥有超能力的男性强迫发生性关系，并拍摄自慰视频和裸照上传到推特。",
+        chapter="第337章",
+        chunk_index=51,
+    )
+    # 同时夹杂一条 AI 误塞入 A04 的纯男主正常互动（明确“非雷点”）-> 应被过滤
+    f_fluff = AtomicFact(
+        female_char="尹惠允",
+        non_mc_entity="无",
+        female_role_hint="core_heroine",
+        category="misidentified_chat",
+        suggested_rule_id="A04_MISIDENTIFIED_LEWD_CHAT",
+        action_or_attitude="尹惠允在便利店买东西被男主核对身份证，此为男主本人与女主的正常互动，非雷点。",
+        actual_target_is_mc=True,
+        chapter="第67章",
+        chunk_index=9,
+    )
+    rep = judge.judge(work_title="男主马甲防接盘测试", atomic_facts=[f_early, f_recall, f_fluff])
+    assert rep.verdict == "YELLOW"
+    assert len(rep.s_hits) == 0
+    assert len(rep.a_hits) == 2
+    for ah in rep.a_hits:
+        assert ah.rule_id == "A04_MISIDENTIFIED_LEWD_CHAT"
+        assert "实为男主" in ah.spoiler_free_tag
+        assert "非接盘" in ah.spoiler_free_tag
+        assert "非男主不可" in ah.spoiler_free_tag
+        assert ah.non_mc_entity == "无（实为男主匿名马甲）"
+        assert "绝非男主接盘" in ah.extra_note
+
+    # 2. 安全底线：若后续 S07 涉及真实第三方（前男友），哪怕同女主有 A04 也绝不撤销 S07！
+    f_real_ex = AtomicFact(
+        female_char="韩熙珍",
+        non_mc_entity="前男友",
+        female_role_hint="core_heroine",
+        category="promiscuous_past",
+        suggested_rule_id="S07_PROMISCUOUS_PAST_TAKEOVER",
+        action_or_attitude="韩熙珍坦白大学时曾和前男友同居发生过关系。",
+        chapter="第350章",
+        chunk_index=53,
+    )
+    rep_real = judge.judge(work_title="真实前男友保底测试", atomic_facts=[f_early, f_real_ex])
+    assert rep_real.verdict == "RED"
+    assert len(rep_real.s_hits) == 1
+    assert rep_real.s_hits[0].rule_id == "S07_PROMISCUOUS_PAST_TAKEOVER"
+
+
+def test_public_livestream_exhibitionism_caught_as_s02_even_when_entity_empty() -> None:
+    """公开成人直播露出/自慰向观众展示接受打赏，哪怕 AI 把 non_mc_entity 填成'无'，也绝不能放行！"""
+    settings = load_settings()
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    f_live = AtomicFact(
+        female_char="韩熙珍",
+        non_mc_entity="无",
+        female_role_hint="core_heroine",
+        category="visual_body_boundary",
+        suggested_rule_id="A01_PEEPING_GROPING_FANSERVICE",
+        action_or_attitude="韩熙珍在成人直播中脱衣、自慰，向观众展示胸部、私处，并接受打赏进行性表演。",
+        chapter="第83章",
+        chunk_index=12,
+    )
+    f_private_mc = AtomicFact(
+        female_char="韩熙珍",
+        non_mc_entity="无",
+        female_role_hint="core_heroine",
+        category="visual_body_boundary",
+        action_or_attitude="韩熙珍与男主进行电话性爱和视频通话，发送私密照片给男主本人，属于对男主的正常亲密互动。",
+        chapter="第336章",
+        chunk_index=51,
+    )
+    rep = judge.judge(work_title="公开直播露出测试", atomic_facts=[f_live, f_private_mc])
+    assert rep.verdict == "RED"
+    assert len(rep.s_hits) == 1
+    assert rep.s_hits[0].rule_id == "S02_NON_MC_INTIMACY"
+    assert rep.s_hits[0].non_mc_entity == "直播间观众 / 公开网友"
+    assert "公开直播露出" in rep.s_hits[0].spoiler_free_tag
+    assert len(rep.a_hits) == 0
+
+
+def test_harem_mc_non_monogamy_not_s_and_heroine_non_mc_sex_always_s() -> None:
+    """后宫向预设下男主不专一/开后宫绝不打 S 级；确定为女主但有非男主实质性行为无条件打 S 级！"""
+    settings = load_settings()
+    assert settings.rules.user_profile.allow_mc_harem_intimacy is True
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    # 1. Track 1: 男主开后宫不专一 → 放行，不打 S 级
+    f_harem = AtomicFact(
+        female_char="无",
+        non_mc_entity="无",
+        category="mc_collapse",
+        suggested_rule_id="S06_MC_SIMP_OR_GIVE_AWAY",
+        action_or_attitude="本作为后宫向作品，男主不专一，同时与多位女主交往开后宫。",
+        chapter="第10章",
+    )
+    rep_harem = judge.judge(work_title="后宫向放行测试", atomic_facts=[f_harem])
+    assert rep_harem.verdict == "GREEN"
+    assert len(rep_harem.s_hits) == 0
+
+    # 2. Track 2: 网评只说“男主不专一/多女主”不打 S 级；IF 线未配平降为 A05；但女主跟男社员做菜无条件 S 级！
+    from minesweeper.models import WebAuditResult, WebEvidenceItem
+
+    web_res = WebAuditResult(
+        work_title="后宫网评测试",
+        raw_snippet_count=10,
+        findings=[
+            WebEvidenceItem(
+                rule_id="S01_NTR_CHEATING",
+                severity="S",
+                spoiler_free_tag="男主不专一多女主",
+                decoded_summary="男主不专一，与多位女角发展后宫向关系，非单一纯爱。",
+                verification_status="verified",
+            ),
+            WebEvidenceItem(
+                rule_id="S09_BAIT_BOYFRIEND_OR_END_PAIRING",
+                severity="S",
+                spoiler_free_tag="走 IF 线分支",
+                decoded_summary="正篇单线结局，其余女角以 IF 线各自收束，未见把败犬硬塞给路人男配平。",
+                verification_status="verified",
+            ),
+        ],
+    )
+    rep_web_ok = judge.judge(work_title="后宫网评测试", web_result=web_res)
+    assert rep_web_ok.verdict == "YELLOW"
+    assert len(rep_web_ok.s_hits) == 0
+    assert len(rep_web_ok.a_hits) == 1
+    assert rep_web_ok.a_hits[0].rule_id == "A05_LATE_POLARIZATION_RISK"
+
+    # 3. 确定为女主但是有非男主实质性行为（即便 AI 误标成 A01）→ 无条件强制升格 S 级！
+    f_sex_downgraded = AtomicFact(
+        female_char="社长女主",
+        non_mc_entity="男社员",
+        female_role_hint="core_heroine",
+        category="visual_body_boundary",
+        suggested_rule_id="A01_PEEPING_GROPING_FANSERVICE",
+        action_or_attitude="核心女主社长为了巩固地位与男社员开房发生性关系。",
+        chapter="第17话",
+    )
+    rep_sex = judge.judge(work_title="女主非男主性爱必S测试", atomic_facts=[f_sex_downgraded])
+    assert rep_sex.verdict == "RED"
+    assert len(rep_sex.s_hits) == 1
+    assert rep_sex.s_hits[0].rule_id == "S02_NON_MC_INTIMACY"
+
+
+
+
+

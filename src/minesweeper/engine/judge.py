@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from typing import Any
 
@@ -30,11 +31,390 @@ _CATEGORY_DEFAULT_RULE: dict[str, str] = {
     "promiscuous_past": "S07_PROMISCUOUS_PAST_TAKEOVER",
     "visual_body_boundary": "A01_PEEPING_GROPING_FANSERVICE",
     "attitude_double_standard": "A02_DOUBLE_STANDARD_TSUNDERE",
+    "favoritism_double_standard": "S10_DOUBLE_STANDARD_FAVORITISM",
+    "bait_pairing": "S09_BAIT_BOYFRIEND_OR_END_PAIRING",
     "candidate_entanglement": "A03_CANDIDATE_ENTANGLEMENT",
     "misidentified_chat": "A04_MISIDENTIFIED_LEWD_CHAT",
     "side_char_dark_past": "B01_SIDE_CHAR_DARK_PAST",
     "harass_countered": "B02_REJECTED_OR_COUNTERED_HARASS",
 }
+
+# 要挟/冲突中「已发生实质身体越界或女方被迫屈服」关键词（命中则绝不因事后反杀而降级）
+_REAL_VIOLATION_OR_SUBMISSION_MARKERS: tuple[str, ...] = (
+    "摸胸",
+    "揉胸",
+    "袭胸",
+    "摸臀",
+    "摸屁股",
+    "勒内裤",
+    "强吻",
+    "脱衣",
+    "脱光",
+    "扒衣",
+    "露内裤",
+    "裸体",
+    "全裸",
+    "共浴",
+    "猥亵了",
+    "猥亵得手",
+    "揩油",
+    "强迫侍奉",
+    "侍奉了",
+    "被迫屈服",
+    "被迫答应",
+    "被迫顺从",
+    "被迫陪睡",
+    "被迫赴约",
+    "被迫交往",
+    "被迫发生",
+    "强奸",
+    "轮奸",
+    "凌辱得手",
+    "侵犯得手",
+    "被拍裸照",
+    "拍下裸照",
+)
+
+# 仅表达「口头要求/威胁/未遂条件」的紧邻前缀词（最多回看 6 字，且若出现“强行/实际/动手/已经”等实锤动词则不视为未遂）
+_HYPOTHETICAL_PREFIXES: tuple[str, ...] = (
+    "要求",
+    "威胁",
+    "企图",
+    "试图",
+    "若",
+    "如果",
+    "否则",
+    "想要",
+    "打算",
+    "逼迫其",
+    "胁迫其",
+)
+
+_ACTUAL_EXECUTION_VERBS: tuple[str, ...] = (
+    "强行",
+    "实际",
+    "已经",
+    "动手",
+    "趁机",
+    "当场",
+    "被迫",
+    "遭到",
+    "被其",
+)
+
+# 明确表明要挟/骚扰已被女主扇巴掌冷拒或男主当场破局反杀的结局信号
+_CLEAN_COUNTER_MARKERS: tuple[str, ...] = (
+    "未实际动手",
+    "未得逞",
+    "并未得逞",
+    "没有得逞",
+    "一巴掌",
+    "甩巴掌",
+    "扇巴掌",
+    "耳光",
+    "叫他滚",
+    "让他滚",
+    "当场拒绝",
+    "明确拒绝",
+    "严词拒绝",
+    "严词冷拒",
+    "果断拒绝",
+    "干脆拒绝",
+    "当场揭穿",
+    "当场破局",
+    "当场打脸",
+    "当场反杀",
+    "零憋屈反杀",
+    "删除照片",
+    "删掉照片",
+    "勾销",
+    "彻底化解",
+    "无功而返",
+    "灰溜溜",
+    "内心盘算",
+    "潜在",
+    "口头威胁未遂",
+)
+
+
+# 男主匿名马甲 / 神秘人描述词（用于在跨卷已确认该女主存在实为男主的匿名/超能力互动时，防把后续回忆误判成 S07 接盘）
+_MASKED_ENTITY_MARKERS: tuple[str, ...] = (
+    "那个混蛋",
+    "超能力",
+    "神秘",
+    "匿名",
+    "网友",
+    "管理员",
+    "幽灵",
+    "威胁者",
+    "黑衣人",
+    "蒙面",
+    "虚拟",
+    "透明",
+    "未知男",
+    "陌生人",
+)
+
+# 明确的真实第三方身份词（命中则绝不视作男主匿名马甲！）
+_REAL_THIRD_PARTY_MARKERS: tuple[str, ...] = (
+    "前男友",
+    "前任",
+    "男友",
+    "男朋友",
+    "青梅",
+    "学长",
+    "学弟",
+    "老师",
+    "上司",
+    "同事",
+    "贵族",
+    "老板",
+    "大叔",
+    "父亲",
+    "继父",
+    "哥哥",
+    "同学",
+    "黄毛",
+    "援交",
+    "神待",
+    "嫖客",
+    "包养",
+)
+
+# 匿名/超能力马甲作案手法重叠关键词
+_MASKED_MO_KEYWORDS: tuple[str, ...] = (
+    "推特",
+    "自慰",
+    "裸照",
+    "视频",
+    "超能力",
+    "匿名",
+    "直播",
+    "威胁",
+    "强迫",
+    "网友",
+    "管理员",
+    "幽灵",
+    "虚拟",
+    "跳蛋",
+    "飞机杯",
+    "假阳具",
+    "操控",
+    "cosplay",
+)
+
+
+# 公开直播露出 / 福利姬卖肉 / 向公开网友展示私密部位关键词（哪怕 non_mc_entity 填了“无”，观众本身就是大量非男主！）
+_PUBLIC_EXHIBITION_AUDIENCE_KW: tuple[str, ...] = (
+    "成人直播",
+    "色情直播",
+    "裸播",
+    "直播露出",
+    "直播自慰",
+    "自慰直播",
+    "并直播",
+    "直播中脱衣",
+    "向观众展示",
+    "接受打赏",
+    "性表演",
+    "福利姬",
+    "公开露出",
+    "推特自慰视频",
+    "上传裸照",
+    "上传自慰视频",
+)
+
+_PUBLIC_EXHIBITION_ACTION_KW: tuple[str, ...] = (
+    "脱衣",
+    "自慰",
+    "露出",
+    "展示胸部",
+    "展示私处",
+    "裸体",
+    "假阳具",
+    "跳蛋",
+    "性表演",
+    "打赏",
+    "高潮",
+    "裸照",
+)
+
+_MC_ONLY_PRIVATE_KW: tuple[str, ...] = (
+    "发给男主本人",
+    "仅男主可见",
+    "仅对方可见",
+    "视频通话",
+    "电话性爱",
+    "属于女主×男主",
+    "属于与男主本人",
+)
+
+
+def _is_public_exhibition_to_non_mc(fact: AtomicFact) -> bool:
+    """识别女主面向非男主网友/直播间观众进行的公开直播露出、自慰、打赏性表演（绝不因 non_mc_entity='无' 误放行）。"""
+    text = f"{fact.action_or_attitude} {fact.evidence_quote}".strip()
+    if not text:
+        return False
+    # 明确仅发给男主本人或与男主视频通话的私密互动不算公开直播露出
+    if any(pk in text for pk in _MC_ONLY_PRIVATE_KW) and "向观众" not in text and "打赏" not in text:
+        return False
+    has_public_stage = any(k in text for k in _PUBLIC_EXHIBITION_AUDIENCE_KW)
+    has_lewd_act = any(k in text for k in _PUBLIC_EXHIBITION_ACTION_KW)
+    return has_public_stage and has_lewd_act
+
+
+# 后宫向预设（allow_mc_harem_intimacy=True）下，仅抱怨「男主不专一/开后宫/走 IF 线无配平」绝不判 S 级
+_MC_HAREM_COMPLAINT_MARKERS: tuple[str, ...] = (
+    "男主不专一",
+    "不够专一",
+    "不专一",
+    "男主花心",
+    "花心",
+    "开后宫",
+    "后宫向",
+    "同时与多名女主",
+    "同时与多位女主",
+    "与多位女角",
+    "多女主",
+    "非单一排他",
+    "并非单一纯爱",
+    "并非'女主感情绝对排他'",
+    "并非‘女主感情绝对排他’",
+    "一夫多妻",
+    "男主渣男",
+    "渣男劈腿",
+    "多船",
+)
+
+_MC_REAL_COLLAPSE_MARKERS: tuple[str, ...] = (
+    "送女",
+    "龟男",
+    "绿帽",
+    "戴绿",
+    "圣母原谅",
+    "窝囊",
+    "忍让",
+    "吃回头草",
+    "回流",
+    "舔狗",
+    "接盘",
+    "幻想自己喜欢的女生与其他男",
+)
+
+# 确定为女主且与非男主发生实质性行为的铁锤关键词（无论何种包装一律无条件 S 级！）
+_HEROINE_NON_MC_SEX_MARKERS: tuple[str, ...] = (
+    "性行为",
+    "性爱",
+    "性交",
+    "做爱",
+    "做菜",
+    "发生性关系",
+    "发生关系",
+    "肉体关系",
+    "骑乘",
+    "内射",
+    "射精",
+    "口交",
+    "吞精",
+    "肛交",
+    "开房",
+    "汽车旅馆",
+    "上床",
+    "夺走第一次",
+    "失身",
+    "破处",
+    "被轮",
+    "强奸",
+    "轮奸",
+)
+
+_NON_MC_PARTNER_CONTEXT: tuple[str, ...] = (
+    "非男主",
+    "前男友",
+    "男友",
+    "男配",
+    "男社员",
+    "学长",
+    "老师",
+    "贵族",
+    "路人男",
+    "黄毛",
+    "反派",
+    "他人",
+    "其他男",
+    "别的男",
+    "表弟",
+    "外人",
+    "援交",
+    "神待",
+)
+
+
+def _has_heroine_non_mc_sex(text: str, non_mc_entity: str = "") -> bool:
+    """判断描述中是否存在『女主与非男主男性发生实质性行为』的铁锤事实。"""
+    if not text:
+        return False
+    has_sex = any(k in text for k in _HEROINE_NON_MC_SEX_MARKERS)
+    if not has_sex:
+        return False
+    ent = (non_mc_entity or "").strip()
+    has_non_mc = (
+        (bool(ent) and ent not in ("无", "未知", "男主", "主角", "男主本人") and "实为男主" not in ent)
+        or any(k in text for k in _NON_MC_PARTNER_CONTEXT)
+    )
+    return has_non_mc
+
+
+def _is_pure_mc_harem_non_monogamy(text: str, non_mc_entity: str = "") -> bool:
+    """判断条目是否仅仅在批评『男主开后宫 / 不专一』（不含女主与非男主越界，也不含男主送女/龟男）。"""
+    if not text:
+        return False
+    if _has_heroine_non_mc_sex(text, non_mc_entity):
+        return False
+    if any(k in text for k in _MC_REAL_COLLAPSE_MARKERS):
+        return False
+    if any(k in text for k in ("出轨", "偷情", "绿", "ntr", "夫前", "摸胸", "脱衣", "走光", "配平给", "嫁给")):
+        return False
+    ent = (non_mc_entity or "").strip()
+    if ent and ent not in ("无", "未知", "男主", "主角", "男主本人") and "实为男主" not in ent:
+        return False
+    return any(k in text for k in _MC_HAREM_COMPLAINT_MARKERS)
+
+
+def _strip_paren_gloss(name: str) -> str:
+    return re.sub(r"[（(].*$", "", (name or "").strip()).strip()
+
+
+def _same_entity_name(a: str, b: str) -> bool:
+    ca, cb = _strip_paren_gloss(a), _strip_paren_gloss(b)
+    if not ca or not cb:
+        return False
+    if ca == cb:
+        return True
+    if len(ca) >= 2 and len(cb) >= 2 and (ca in cb or cb in ca):
+        return True
+    return False
+
+
+def _has_actual_violation_or_submission(text: str) -> bool:
+    """判断描述中是否已实际发生实质肢体侵犯/脱衣/被迫屈服（排除'威胁要求脱衣'类未遂条件句）。"""
+    if not text:
+        return False
+    for marker in _REAL_VIOLATION_OR_SUBMISSION_MARKERS:
+        start = 0
+        while True:
+            idx = text.find(marker, start)
+            if idx == -1:
+                break
+            prefix_win = text[max(0, idx - 6) : idx]
+            # 若紧邻前面有“强行/实际/已经/被迫”等实锤动作词，直接判定为已实际发生
+            if any(ev in prefix_win for ev in _ACTUAL_EXECUTION_VERBS):
+                return True
+            # 若紧邻前面是"威胁/要求/企图/若..."等假设未遂前缀（且无实锤动词），跳过这次出现
+            if not any(hp in prefix_win for hp in _HYPOTHETICAL_PREFIXES):
+                return True
+            start = idx + len(marker)
+    return False
 
 
 class RuleJudge:
@@ -104,8 +484,10 @@ class RuleJudge:
         ):
             return None
 
-        # 0B. 必须存在明确非男主第三者的类别：若 non_mc_entity 为空/"无"，属于女主独处或仅涉及男主，直接放行！
-        if target_is_empty and fact.category in (
+        is_public_exhibition = _is_public_exhibition_to_non_mc(fact)
+
+        # 0B. 必须存在明确非男主第三者的类别：若 non_mc_entity 为空/"无"且不属于公开直播露出，属于女主独处或仅涉及男主，直接放行！
+        if target_is_empty and not is_public_exhibition and fact.category in (
             "intimacy_boundary",
             "visual_body_boundary",
             "candidate_entanglement",
@@ -132,6 +514,11 @@ class RuleJudge:
         ):
             return None
 
+        # 0F. 后宫向预设（allow_mc_harem_intimacy=True）：男主不专一/开后宫/同时与多名女主交往绝不判 S 级！
+        if self.rules.user_profile.allow_mc_harem_intimacy and fact.category in ("mc_collapse", "cheating_ntr"):
+            if _is_pure_mc_harem_non_monogamy(f"{fact.action_or_attitude} {fact.event_outcome}", target_name):
+                return None
+
         # 1. 查询最终跨卷账本中的角色身份（支持跨卷身份升级回溯！）
         final_tier = fact.female_role_hint
         if ledger and fact.female_char in ledger.characters:
@@ -140,46 +527,81 @@ class RuleJudge:
                 final_tier = ledger_tier
 
         extra_notes: list[str] = []
+        combined_text = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+        has_real_violation = (
+            _has_actual_violation_or_submission(combined_text)
+            or fact.is_no_penetration_borderline
+        )
+        has_clean_counter = any(k in combined_text for k in _CLEAN_COUNTER_MARKERS)
 
         # 2. 防误杀规则 A：纯配角暗黑背景（确认未进核心女主/候选后宫）→ 强制隔离 B01
+        # 若当前预设在 S02/S09/A01 中明确将 side_female 纳入红线（如占有欲预设抓女配身体暧昧/兄控塞男友/配平），则尊重预设不降级！
+        default_rid_for_cat = _CATEGORY_DEFAULT_RULE.get(fact.category, "")
+        rule_covers_side_female = (
+            default_rid_for_cat in self.rules_map
+            and "side_female" in self.rules_map[default_rid_for_cat][1].applies_to
+        )
         if (
             fact.category == "side_char_dark_past"
             or (
                 final_tier == "side_female"
-                and fact.category not in ("mc_collapse",)
+                and fact.category not in ("mc_collapse", "bait_pairing", "favoritism_double_standard", "harass_countered")
+                and not rule_covers_side_female
             )
         ):
             rule_id = "B01_SIDE_CHAR_DARK_PAST"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
             extra_notes.append("已按跨卷账本隔离为纯配角背景，不触发整书 S 级误杀。")
-        # 3. 防误杀规则 B：单方面搭讪/骚扰/反派暗算未实际动手即被冷拒或男主当场破局反杀零憋屈 → B02
+        # 3. 防误杀规则 B：单方面搭讪/要挟/反派暗算未发生实质身体越界或屈服即被女方扇巴掌冷拒/男主破局反杀 → B02
         elif fact.category == "harass_countered" or (
-            fact.category == "coercion_humiliation"
-            and (
-                fact.mc_countered_cleanly
-                or (
-                    any(k in fact.action_or_attitude for k in ("未实际动手", "未得逞", "当场揭穿", "当场破局", "内心盘算", "潜在"))
-                    and not any(p in fact.action_or_attitude for p in ("摸胸", "摸臀", "摸屁股", "勒内裤", "强吻", "脱衣", "扒衣", "露内裤", "猥亵了", "揩油"))
-                )
-            )
+            fact.category in ("coercion_humiliation", "abduction_harass")
+            and not has_real_violation
+            and (fact.mc_countered_cleanly or has_clean_counter)
         ) or (
             fact.mc_countered_cleanly
-            and fact.category in ("visual_body_boundary", "abduction_harass")
+            and not has_real_violation
+            and fact.category == "visual_body_boundary"
         ):
             rule_id = "B02_REJECTED_OR_COUNTERED_HARASS"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
-            extra_notes.append("女主明确冷拒或主角当场破局反杀清算（反派未实际动手得逞），零憋屈。")
-        # 4. 精准保护规则 C：误认陌生网友发私密照/口嗨约见（对象实为男主）→ A04（不误升 S 级）
+            extra_notes.append("女主扇巴掌/明确冷拒或主角当场破局反杀清算（未发生实质身体越界或屈服），零憋屈，不计 S 级。")
+        # 4. 精准保护规则 C：误认匿名网友/马甲（若实际对象是男主本人 → 明确标注绝非接盘、仅提示初期非男主不可）
         elif fact.category == "misidentified_chat":
+            action_l = fact.action_or_attitude
+            # 过滤被 AI 顺手塞进 A04 但实际并无“误认陌生人”的纯男主互动（如便利店核对、已知对象是男主的正常调情）
+            explicit_non_mine = any(
+                k in action_l for k in ("非雷点", "放行", "正常互动", "对象并非陌生网友", "并非陌生网友")
+            )
+            has_misid_signal = any(
+                k in action_l for k in ("误以为", "不知", "未意识", "误认", "未察觉", "并不知情", "匿名", "网友")
+            )
+            thought_was_mc = any(
+                f"误以为对方是{mc}" in action_l for mc in mc_set if len(mc) >= 2
+            )
+            if thought_was_mc or (explicit_non_mine and not (has_misid_signal and "误以为" in action_l)):
+                return None
+
             rule_id = "A04_MISIDENTIFIED_LEWD_CHAT"
             sev, tag = self._lookup_rule_meta(rule_id, "A")
-            if fact.actual_target_is_mc:
-                extra_notes.append("【关键说明】该匿名/网友对象的实际身份就是男主本人，未涉及第三者，按 A 级提示保留给读者决断。")
+            if fact.actual_target_is_mc or any(
+                k in action_l for k in ("实为男主", "实际对象是男主", "实际对象为男主", "实际操控者为男主", "实际寄件人为男主", "实际是男主")
+            ):
+                tag = "误认匿名对象（实为男主·非接盘，仅初期非男主不可预警）"
+                extra_notes.append(
+                    "【防误解铁律】该匿名网友/神秘对象的真实身份就是男主本人（绝非第三者、绝非男主接盘！）；"
+                    "保留此条仅提示女主当时尚不知对方是男主，属于「最开始不是非男主不可」的心态预警，供洁癖读者自行评估。"
+                )
             else:
-                extra_notes.append("女方误以为对方是陌生网友仍发送私密内容/口嗨约见，请重点警惕。")
+                extra_notes.append("女方误以为对方是陌生网友仍发送私密内容/口嗨约见（暂未证实为男主本人），请重点警惕。")
         else:
-            # 5. 标准规则映射（严格执行四大禁豁免红线）
+            # 5. 标准规则映射（严格执行四大禁豁免红线；若当前预设未启用 S09/S10 则平滑降级至 A05/A02）
             rule_id = _CATEGORY_DEFAULT_RULE.get(fact.category, "")
+            if rule_id not in self.rules_map:
+                fallback_map = {
+                    "S09_BAIT_BOYFRIEND_OR_END_PAIRING": "A05_LATE_POLARIZATION_RISK",
+                    "S10_DOUBLE_STANDARD_FAVORITISM": "A02_DOUBLE_STANDARD_TSUNDERE",
+                }
+                rule_id = fallback_map.get(rule_id, rule_id)
             if fact.suggested_rule_id in self.rules_map:
                 # 仅在 suggested_rule_id 与事实类别同严重度或更高时采信，避免 AI 自行降级洗白
                 sug_sev, _ = self.rules_map[fact.suggested_rule_id]
@@ -189,7 +611,23 @@ class RuleJudge:
                     rule_id = fact.suggested_rule_id
             if not rule_id:
                 rule_id = "A01_PEEPING_GROPING_FANSERVICE"
+            # 公开直播露出/自慰打赏给非男主观众看 → 哪怕初标为 visual_body_boundary(A01)，也强制升格为 S02 主动露出红线！
+            if is_public_exhibition and fact.category in ("visual_body_boundary", "intimacy_boundary"):
+                rule_id = "S02_NON_MC_INTIMACY"
+            # 确定为女主（非纯路人）且与非男主发生实质性行为 → 无条件顶格 S 级大便，严禁降级为 A 级！
+            heroine_non_mc_sex = (
+                final_tier != "side_female"
+                and not fact.actual_target_is_mc
+                and _has_heroine_non_mc_sex(combined_text, target_name)
+            )
+            if heroine_non_mc_sex and self._lookup_rule_meta(rule_id, "A")[0] != "S":
+                rule_id = "S02_NON_MC_INTIMACY"
             sev, tag = self._lookup_rule_meta(rule_id, "A")
+            if heroine_non_mc_sex and sev == "S":
+                extra_notes.append("触发最高铁律：确定为女主且与非男主发生实质性行为，无条件定性为 S 级核爆红线。")
+            if is_public_exhibition and rule_id == "S02_NON_MC_INTIMACY":
+                tag = "公开直播露出 / 自慰卖肉给非男主观众"
+                extra_notes.append("触发三档主动露出红线：面向公开直播间观众/陌生网友脱衣露出、自慰或接受打赏性表演，严禁放行。")
 
             if fact.involves_non_human_male and not self.rules.user_profile.exemptions.exempt_non_human_males:
                 extra_notes.append("触发禁豁免红线：对象为雄性非人/式神/使魔，严禁豁免。")
@@ -197,6 +635,21 @@ class RuleJudge:
                 extra_notes.append("触发禁豁免红线：虽未实质插入但已构成脱衣/共浴/抚摸等越界，严禁豁免。")
             if fact.is_comedy_framed and not self.rules.user_profile.exemptions.exempt_comedy_fanservice:
                 extra_notes.append("触发禁豁免红线：虽以搞笑福利包装，仍按实记录严禁洗白。")
+            if rule_id == "S04_COERCION_MOLESTATION" and not has_real_violation and not fact.event_outcome.strip():
+                extra_notes.append("提示：该条为把柄/口头要挟记录且正文未明示肢体侵犯，请结合原文段落确认女方是否屈服或当场反击。")
+
+        detail_summary = fact.action_or_attitude.strip()
+        outcome_txt = fact.event_outcome.strip()
+        if outcome_txt and outcome_txt not in detail_summary:
+            detail_summary = f"{detail_summary} 【最终结果】{outcome_txt}"
+
+        non_mc_out = fact.non_mc_entity
+        if is_public_exhibition and target_is_empty:
+            non_mc_out = "直播间观众 / 公开网友"
+        if rule_id == "A04_MISIDENTIFIED_LEWD_CHAT" and (
+            fact.actual_target_is_mc or "绝非男主接盘" in " ".join(extra_notes)
+        ):
+            non_mc_out = "无（实为男主匿名马甲）"
 
         return RuleHit(
             rule_id=rule_id,
@@ -206,12 +659,191 @@ class RuleJudge:
             chapter_or_ref=fact.chapter,
             media_scope="local_text",
             female_char=fact.female_char,
-            non_mc_entity=fact.non_mc_entity,
-            detail_summary=fact.action_or_attitude,
+            non_mc_entity=non_mc_out,
+            detail_summary=detail_summary,
             evidence_quote=fact.evidence_quote,
             verification_status="verified",
             extra_note=" ".join(extra_notes),
         )
+
+    def _reconcile_mc_masked_identity(
+        self,
+        facts: list[AtomicFact],
+        ledger: CharacterLedger | None,
+    ) -> list[AtomicFact]:
+        """跨卷男主匿名马甲核验：若某女主在前文已确认与男主的匿名网友/超能力马甲发生过互动，
+        后续章节回忆起同一手法的“无名神秘/超能力/匿名混蛋”时，自动纠偏避免被误判为 S07 接盘！"""
+        if len(facts) < 2:
+            return facts
+
+        # 收集每位女主前文已确认的「实为男主匿名马甲」档案（最早块号 + 作案/互动特征词）
+        mc_masked_profiles: dict[str, dict[str, Any]] = {}
+        for f in facts:
+            blob = f"{f.action_or_attitude} {f.event_outcome}".lower()
+            is_confirmed_mc_masked = (
+                f.category == "misidentified_chat" and f.actual_target_is_mc
+            ) or (
+                f.actual_target_is_mc
+                and any(k in blob for k in ("匿名", "网友", "推特", "管理员", "幽灵", "透明", "超能力", "直播", "虚拟"))
+            ) or any(
+                k in blob for k in ("实际对象是男主", "实际对象为男主", "实际操控者为男主", "实为男主")
+            )
+            if not is_confirmed_mc_masked:
+                continue
+            fc = _strip_paren_gloss(f.female_char)
+            if not fc or fc in ("无", "未知"):
+                continue
+            prof = mc_masked_profiles.setdefault(fc, {"min_chunk": f.chunk_index, "mo": set()})
+            prof["min_chunk"] = min(prof["min_chunk"], f.chunk_index)
+            for kw in _MASKED_MO_KEYWORDS:
+                if kw in blob:
+                    prof["mo"].add(kw)
+
+        if not mc_masked_profiles:
+            return facts
+
+        # 收集账本中已登记的男主马甲别名
+        mc_aliases_lower: set[str] = set()
+        if ledger:
+            for cname, rec in ledger.characters.items():
+                if rec.role_tier == "mc" or rec.entity_species_gender == "mc":
+                    mc_aliases_lower.add(cname.lower())
+                    for a in rec.aliases:
+                        if len(a.strip()) >= 2:
+                            mc_aliases_lower.add(a.strip().lower())
+
+        reconciled: list[AtomicFact] = []
+        for f in facts:
+            if f.category not in ("promiscuous_past", "intimacy_boundary", "coercion_humiliation"):
+                reconciled.append(f)
+                continue
+
+            fc = _strip_paren_gloss(f.female_char)
+            matched_prof = None
+            for p_name, prof in mc_masked_profiles.items():
+                if _same_entity_name(fc, p_name):
+                    matched_prof = prof
+                    break
+            if matched_prof is None or f.chunk_index < matched_prof["min_chunk"]:
+                reconciled.append(f)
+                continue
+
+            ent = f.non_mc_entity.strip()
+            ent_l = ent.lower()
+            text_l = f"{ent} {f.action_or_attitude} {f.event_outcome}".lower()
+
+            # 只要涉及明确的真实第三方身份（前男友/学长/老师/援交等），绝不纠偏！
+            if any(rp in ent for rp in _REAL_THIRD_PARTY_MARKERS):
+                reconciled.append(f)
+                continue
+
+            is_masked_ent = any(mk in ent_l for mk in _MASKED_ENTITY_MARKERS) or any(
+                ma in ent_l for ma in mc_aliases_lower
+            )
+            mo_overlap = {kw for kw in _MASKED_MO_KEYWORDS if kw in text_l} & matched_prof["mo"]
+            if is_masked_ent and (mo_overlap or "超能力" in text_l or "匿名" in text_l or "推特" in text_l):
+                # 若跨卷账本里曾误把该男主马甲写进该女主的 close_non_mc_partners，同步清理防止人物图谱画成假情敌
+                if ledger:
+                    for cname, crec in ledger.characters.items():
+                        if _same_entity_name(cname, fc) and crec.close_non_mc_partners:
+                            crec.close_non_mc_partners = [
+                                p
+                                for p in crec.close_non_mc_partners
+                                if not (
+                                    _same_entity_name(p, ent)
+                                    or (any(mk in p.lower() for mk in _MASKED_ENTITY_MARKERS) and not any(rp in p for rp in _REAL_THIRD_PARTY_MARKERS))
+                                )
+                            ]
+                reconciled.append(
+                    f.model_copy(
+                        update={
+                            "category": "misidentified_chat",
+                            "suggested_rule_id": "A04_MISIDENTIFIED_LEWD_CHAT",
+                            "actual_target_is_mc": True,
+                            "non_mc_entity": "无（实为男主匿名马甲）",
+                            "event_outcome": (
+                                "【跨卷男主马甲核验】结合前文已确认的男主匿名/超能力马甲互动记录，"
+                                "此处女主提及的神秘对象实为男主本人（绝非第三者、绝非男主接盘！）；"
+                                "已自动撤销接盘误判，仅作 A04 提示女主初期不知对方身份、最开始并非非男主不可。"
+                            ),
+                        }
+                    )
+                )
+            else:
+                reconciled.append(f)
+        return reconciled
+
+    def _reconcile_countered_threats(self, facts: list[AtomicFact]) -> list[AtomicFact]:
+        """跨条 & 跨块要挟结局核验：若同一对角色在同章或紧邻下一块已被女方冷拒/男主反杀破局，
+        且前半段要挟未发生实质身体越界或屈服，自动合并撤销拆条/跨块断章导致的 S04/S05 误报。"""
+        if len(facts) < 2:
+            return facts
+
+        counter_facts = [
+            (idx, f)
+            for idx, f in enumerate(facts)
+            if (
+                f.category == "harass_countered"
+                or f.mc_countered_cleanly
+                or any(k in f"{f.action_or_attitude} {f.event_outcome}" for k in _CLEAN_COUNTER_MARKERS)
+            )
+            and not _has_actual_violation_or_submission(f"{f.action_or_attitude} {f.event_outcome}")
+            and not f.is_no_penetration_borderline
+        ]
+        if not counter_facts:
+            return facts
+
+        suppressed_indices: set[int] = set()
+        merged_quotes: dict[int, str] = {}
+        merged_notes: dict[int, str] = {}
+
+        for idx_x, fx in enumerate(facts):
+            if fx.category not in ("coercion_humiliation", "abduction_harass"):
+                continue
+            text_x = f"{fx.action_or_attitude} {fx.event_outcome}".strip()
+            # 一旦已发生实质身体越界（摸胸/脱衣/强吻等）或被迫屈服，绝不因事后反杀而撤销！
+            if _has_actual_violation_or_submission(text_x) or fx.is_no_penetration_borderline:
+                continue
+
+            for idx_y, fy in counter_facts:
+                if idx_y == idx_x:
+                    continue
+                if not _same_entity_name(fx.female_char, fy.female_char):
+                    continue
+                if not _same_entity_name(fx.non_mc_entity, fy.non_mc_entity):
+                    continue
+
+                same_chapter = bool(fx.chapter.strip() and fx.chapter.strip() == fy.chapter.strip())
+                same_or_next_chunk = 0 <= (fy.chunk_index - fx.chunk_index) <= 1
+                if not (same_chapter or same_or_next_chunk):
+                    continue
+
+                # 确认同一场要挟已被有效化解/反杀：撤销前半段未遂 S04，并把原段与说明合并到反杀条 B02
+                suppressed_indices.add(idx_x)
+                if fx.evidence_quote.strip() and not fy.evidence_quote.strip():
+                    merged_quotes[idx_y] = fx.evidence_quote.strip()
+                merged_notes[idx_y] = (
+                    "【跨段结局核验】前半段要挟未发生实质身体越界或屈服，已在同章/紧邻后续情节被破局反杀或冷拒，已自动撤销 S04 误报。"
+                )
+                break
+
+        if not suppressed_indices:
+            return facts
+
+        reconciled: list[AtomicFact] = []
+        for idx, f in enumerate(facts):
+            if idx in suppressed_indices:
+                continue
+            if idx in merged_quotes or idx in merged_notes:
+                updates: dict[str, Any] = {}
+                if idx in merged_quotes:
+                    updates["evidence_quote"] = merged_quotes[idx]
+                if idx in merged_notes and not f.event_outcome.strip():
+                    updates["event_outcome"] = merged_notes[idx]
+                reconciled.append(f.model_copy(update=updates))
+            else:
+                reconciled.append(f)
+        return reconciled
 
     def _deduplicate_hits(self, hits: list[RuleHit]) -> list[RuleHit]:
         """去重相邻块 Overlap 导致的重复取证。"""
@@ -270,6 +902,38 @@ class RuleJudge:
             return []
         hits: list[RuleHit] = []
         for f in web_result.findings:
+            web_blob = f"{f.spoiler_free_tag} {f.decoded_summary} {f.raw_slang_excerpt}"
+            # 1. 后宫向预设防误杀：仅批评“男主不专一 / 开后宫 / 多女主非1v1”而不含女主×非男主越界的条目，绝不打 S 级！
+            if self.rules.user_profile.allow_mc_harem_intimacy and f.verification_status != "unverified_rumor":
+                if f.rule_id in ("S01_NTR_CHEATING", "S06_MC_SIMP_OR_GIVE_AWAY") and _is_pure_mc_harem_non_monogamy(web_blob):
+                    continue
+                # 仅因走 IF 线而非大团圆后宫（明确未把败犬硬塞给路人男配平）→ 降为 A05 分化提示，不判 S09 配平死刑
+                if (
+                    f.rule_id == "S09_BAIT_BOYFRIEND_OR_END_PAIRING"
+                    and ("IF" in web_blob or "if线" in web_blob.lower())
+                    and any(k in web_blob for k in ("未见把败犬硬塞", "未配平", "无配平", "各自收束", "独立结局"))
+                    and not _has_heroine_non_mc_sex(web_blob)
+                ):
+                    rid = "A05_LATE_POLARIZATION_RISK"
+                    sev, tag = self._lookup_rule_meta(rid, "A")
+                    hits.append(
+                        RuleHit(
+                            rule_id=rid,
+                            severity=sev,
+                            spoiler_free_tag=f.spoiler_free_tag or tag,
+                            source_track="track2_web",
+                            chapter_or_ref=" / ".join(f.source_communities) or f.media_scope,
+                            media_scope=f.media_scope,
+                            female_char="、".join(c.strip() for c in f.involved_characters[:3] if c.strip()),
+                            detail_summary=f.decoded_summary,
+                            raw_slang_excerpt=f.raw_slang_excerpt,
+                            verification_status=f.verification_status,
+                            source_urls=f.source_urls,
+                            extra_note="后宫/IF 线结局形态分化（未见女角配平给男配或路人男），按 A05 提示不判 S09 死刑。",
+                        )
+                    )
+                    continue
+
             # 孤证去谣言保护：unverified_rumor 强制降级 B03，不误杀
             if f.verification_status == "unverified_rumor":
                 rid = "B03_UNVERIFIED_RUMOR"
@@ -282,6 +946,12 @@ class RuleJudge:
                 sev, default_tag = self._lookup_rule_meta(rid, f.severity)
                 tag = f.spoiler_free_tag or default_tag
                 note = "近期口碑反转实锤（高权重覆盖早期好评）。" if f.is_recent_reversal else ""
+                # 2. 铁锤底线：实锤风评明确涉及「女主与非男主男性发生实质性行为/做菜/开房/肉体关系」→ 无条件升格 S 级！
+                if sev != "S" and _has_heroine_non_mc_sex(web_blob):
+                    rid = "S02_NON_MC_INTIMACY"
+                    sev, default_tag = self._lookup_rule_meta(rid, "S")
+                    tag = f.spoiler_free_tag or default_tag
+                    note = (note + " 触发最高铁律：确定为女主且与非男主发生实质性行为，无条件定性 S 级。").strip()
 
             hits.append(
                 RuleHit(
@@ -291,6 +961,7 @@ class RuleJudge:
                     source_track="track2_web",
                     chapter_or_ref=" / ".join(f.source_communities) or f.media_scope,
                     media_scope=f.media_scope,
+                    female_char="、".join(c.strip() for c in f.involved_characters[:3] if c.strip()),
                     detail_summary=f.decoded_summary,
                     raw_slang_excerpt=f.raw_slang_excerpt,
                     verification_status=f.verification_status,
@@ -360,9 +1031,11 @@ class RuleJudge:
                 )
             )
 
-        # 3. 轨道一正文原子取证（带男主身份/女性闺蜜误报过滤）
+        # 3. 轨道一正文原子取证（跨卷男主马甲核验 + 跨段要挟反杀核验 + 男主身份/女性闺蜜误报过滤）
         mc_names = self._collect_mc_names(ledger)
-        for fact in atomic_facts or []:
+        reconciled_facts = self._reconcile_mc_masked_identity(list(atomic_facts or []), ledger)
+        reconciled_facts = self._reconcile_countered_threats(reconciled_facts)
+        for fact in reconciled_facts:
             hit = self._classify_atomic_fact(fact, ledger, mc_names=mc_names)
             if hit is not None:
                 all_hits.append(hit)

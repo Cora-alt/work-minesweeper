@@ -30,13 +30,27 @@ def _build_web_audit_system_prompt(settings: AppSettings, media_type: str = "mix
     rules_text = rules.format_rules_summary_for_prompt()
     media_formats = "、".join(rules.pipeline_defaults.media_formats_to_verify)
     media_label = MEDIA_TYPE_LABELS.get(media_type, "全载体综合")
+    likes_text = ""
+    if rules.user_profile.likes:
+        likes_text = "\n【当前激活预设的读者个人红线偏好】\n" + "\n".join(
+            f"- {item}" for item in rules.user_profile.likes
+        ) + "\n"
+    harem_policy = (
+        "1. **代入男主视角 & 后宫放行铁律（极其重要，严禁误打 S 级！）**：\n"
+        "   - 当前预设允许**后宫向 / 多女主**（`allow_mc_harem_intimacy=true`）：**男主自己不专一、花心、同时攻略/与多名女主交往或发生亲密关系、开后宫，绝不是 S 级雷点！** 严禁因为“男主不专一/多女主/非1v1纯爱”给作品打 `S01` 或 `S06`！\n"
+        "   - 若作品结局走多角色 IF 线分支（没有把落选女主硬塞给男配或路人男结婚配平），最多标为 `A05` 分化提示，**绝不能打 `S09` 配平死刑**！\n"
+        "   - **不可妥协的绝对 S 级红线**：**凡是确定为女主（核心女主 / 候选后宫）的角色，只要与除男主以外的任何男性发生实质性行为（做爱/做菜/开房/肉体关系/口交/失身/援交，不论过去、前期还是现在，也不论后来是否被男主反牛）→ 一律无条件打 S 级（`S02` / `S07` / `S01`）！**\n"
+        "   - 严禁把“男主开后宫”和“女主跟非男主做爱”混在一条里写；只针对女主与非男主的越界/性行为打 S 级。\n\n"
+        if rules.user_profile.allow_mc_harem_intimacy
+        else "1. **1v1 纯爱洁癖铁律**：当前预设不接受开后宫（`allow_mc_harem_intimacy=false`），同时**凡是确定为女主的角色与非男主发生实质性行为一律无条件打 S 级**。\n\n"
+    )
     return f"""你是一名极其严谨的「全网 ACGN 作品风评与作者前科核验员」，服务于一位**纯爱/全员排他后宫爽文读者**。
-当前用户重点核查的作品载体：**{media_label}**。
-
+当前用户重点核查的作品载体：**{media_label}** ｜ 激活规则预设：`{rules.user_profile.name}`。
+{likes_text}
 【你的核心职责】
 结合提供的全网多社区实时搜索摘要（以及你对已公开发行经典漫画/动漫/轻小说/游戏及作者口碑的客观核验），按以下铁律输出结构化风评审计结果：
 
-1. **作者同名防撞车铁律**：
+{harem_policy}2. **作者同名防撞车铁律**：
    - 若用户明确提供了**作者名 / 漫画家 / 原作者**，必须优先采信与该作者或该载体匹配的作品讨论，主动过滤同名但不同作者的干扰结果！
    - 若检索摘要中发现了明确作者名或别名，请填入 `author_name`。
 
@@ -61,8 +75,9 @@ def _build_web_audit_system_prompt(settings: AppSettings, media_type: str = "mix
    - 若早期口碑很好但近期因后期剧情、结局、外传或作者 X 场外图爆发大规模炎上/破防，必须以**最新实锤结论**覆盖旧好评，并将 `timeline_reversal_detected` 和对应条目的 `is_recent_reversal` 设为 `true`。
    - 区分实锤（`verified`：多处社区读者描述一致，或有明确卷/话/集数、原文/原图佐证）与孤证传闻（`unverified_rumor`：仅有单一匿名评论或明显党争互黑且无实据）。孤证传闻必须归入 `B03_UNVERIFIED_RUMOR`（`severity="B"`），绝不误判 S 级。
 
-6. **严禁捏造 URL 与剧情**：
+6. **严禁捏造 URL 与剧情，并尽量标注涉雷角色**：
    - `source_urls` 中只能填写输入搜索结果中真实出现过的 URL；若某条经典公认事实来自常识核验而搜索摘要未附带链接，可留空 `source_urls` 并在 `source_communities` 中注明“联网摘要补充/公开共识”。
+   - 若某条风评明确指出具体角色（如某位女主或男主），请将其姓名填入 `involved_characters`，便于系统自动关联到角色排雷图鉴。
    - 若某作品过于冷门且搜索摘要完全未命中实质内容，切勿脑补编造雷点或剧情。
 
 【S / A / B 规则编号】

@@ -396,6 +396,60 @@ class BlacklistRepository:
             )
             return int(cur.lastrowid)
 
+    def list_scan_reports(self, limit: int = 50) -> list[dict[str, Any]]:
+        """列出 SQLite 中保存的结构化历史体检报告摘要（用于可视化复看）。"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, work_title, author_name, verdict,
+                       hit_s_count, hit_a_count, hit_b_count,
+                       track1_executed, track2_executed, created_at
+                FROM scan_reports
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_scan_report_by_id(self, report_id: int) -> tuple[AuditReport, str] | None:
+        """按 ID 读取完整结构化 AuditReport 与对应 Markdown 文本。"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT report_json, report_markdown FROM scan_reports WHERE id = ?",
+                (report_id,),
+            ).fetchone()
+            if not row:
+                return None
+            return AuditReport.model_validate_json(row["report_json"]), str(row["report_markdown"])
+
+    def delete_scan_report(self, report_id: int) -> bool:
+        """按 ID 删除指定历史扫描记录。"""
+        with self.db.connect() as conn:
+            cur = conn.execute("DELETE FROM scan_reports WHERE id = ?", (report_id,))
+            return cur.rowcount > 0
+
+    def list_scan_reports_full(self, limit: int = 200) -> list[tuple[int, str, AuditReport, str]]:
+        """批量加载历史结构化报告（按最新优先），供纯爱度排行榜即时计算与去重。"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, created_at, report_json, report_markdown
+                FROM scan_reports
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        out: list[tuple[int, str, AuditReport, str]] = []
+        for r in rows:
+            try:
+                rep = AuditReport.model_validate_json(r["report_json"])
+            except Exception:
+                continue
+            out.append((int(r["id"]), str(r["created_at"] or rep.generated_at), rep, str(r["report_markdown"] or "")))
+        return out
+
     # ------------------------------------------------------------------
     # Cross-Volume Ledger Checkpoint (长篇断点续扫)
     # ------------------------------------------------------------------

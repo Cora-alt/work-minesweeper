@@ -37,6 +37,8 @@ FactCategory = Literal[
     "promiscuous_past",
     "visual_body_boundary",
     "attitude_double_standard",
+    "favoritism_double_standard",
+    "bait_pairing",
     "candidate_entanglement",
     "misidentified_chat",
     "side_char_dark_past",
@@ -101,10 +103,19 @@ class AtomicFact(BaseModel):
         default="",
         description="建议匹配的 rules.yaml 规则编号，如 S01_NTR_CHEATING / A02_DOUBLE_STANDARD_TSUNDERE",
     )
-    action_or_attitude: str = Field(description="客观行为或态度双标描述，禁止洗白或淡化")
+    action_or_attitude: str = Field(
+        description="客观行为或态度双标描述（必须写清起因、经过与最终结果，严禁只写前半段要挟不写结局，禁止洗白或淡化）"
+    )
+    event_outcome: str = Field(
+        default="",
+        description="该事件的最终结果（要挟/骚扰/冲突类必填：说明反派是否得逞、女方是否屈服或遭肢体越界，还是被女方扇巴掌冷拒/男主反杀破局；若恰在块尾未出结果填'本块结尾悬念待续'）",
+    )
     chapter: str = Field(default="", description="发生的具体章节标题或话数")
     chunk_index: int = 0
-    evidence_quote: str = Field(default="", description="原文关键摘录（30-120字以内）")
+    evidence_quote: str = Field(
+        default="",
+        description="触发雷点的原文完整关键段落或对话摘录（40-220字，保留上下文便于读者核验是否误判）",
+    )
     actual_target_is_mc: bool = Field(
         default=False,
         description="仅用于误认陌生网友发私密照/约见场景：对方实际上是否为男主本人",
@@ -194,6 +205,10 @@ class WebEvidenceItem(BaseModel):
     rule_id: str
     severity: SeverityCode
     media_scope: str = "all"
+    involved_characters: list[str] = Field(
+        default_factory=list,
+        description="该条风评明确涉及的角色姓名（如核心女主或男主名，便于挂入角色排雷图鉴）",
+    )
     spoiler_free_tag: str
     decoded_summary: str = Field(description="还原黑话后的客观事实摘要")
     raw_slang_excerpt: str = Field(default="", description="原始社区黑话片段")
@@ -285,6 +300,20 @@ class ProtagonistDossier(BaseModel):
     personality_and_agency: str = Field(
         default="", description="男主性格、行动力与观感总结（果断爽快 vs 龟男窝囊 vs 渣男摇摆）"
     )
+    reputation_score: int | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="男主观感与行动力风评评分（0=极端龟男送女, 50=平庸摇摆, 85~100=果断强势不憋屈）",
+    )
+    reputation_summary: str = Field(
+        default="",
+        description="一句话男主风评评价（综合正文表现与社区读者口碑，如'行动力拉满的爽文男主'或'社区公认龟男重灾区'）",
+    )
+    trait_tags: list[str] = Field(
+        default_factory=list,
+        description="2~4 个简短男主风评标签，如 ['果断清算', '护短不憋屈'] 或 ['龟男隐忍', '优柔寡断']",
+    )
     red_flags: list[str] = Field(
         default_factory=list, description="男主侧雷点清单（如送女、龟男隐忍、吃回头草、圣母原谅等）"
     )
@@ -297,6 +326,20 @@ class HeroineDossier(BaseModel):
     name: str = Field(description="主要女性角色姓名")
     role_position: str = Field(default="核心女主", description="定位：核心女主 / 候选后宫 / 前女友 / 败犬等")
     exclusivity_rating: Literal["纯爱排他", "微毒需观察", "踩雷重灾区", "信息不足"] = "信息不足"
+    reputation_score: int | None = Field(
+        default=None,
+        ge=0,
+        le=100,
+        description="角色排他洁净度与读者风评评分（85~100=纯爱排他清流, 50~84=微毒可观察, 0~49=踩雷重灾区）",
+    )
+    reputation_summary: str = Field(
+        default="",
+        description="一句话角色风评评价（综合正文表现与社区口碑，如'全书唯一纯爱清流，双向奔赴'或'脚踏两条船，贴吧差评重灾区'）",
+    )
+    trait_tags: list[str] = Field(
+        default_factory=list,
+        description="2~4 个简短角色风评标签，如 ['双向唯一', '直球倒追'] 或 ['双标傲娇', '界限模糊']",
+    )
     red_flags: list[str] = Field(
         default_factory=list, description="该女角色的专属雷点总结（仅聚焦与非男主的越界、双标、隐瞒、背刺等）"
     )
@@ -306,9 +349,25 @@ class HeroineDossier(BaseModel):
     ending_relationship: str = Field(
         default="", description="最终与男主的关系归宿（如：最终正宫/后宫成员/分手退场/截至当前进度暧昧中）"
     )
+    relation_to_mc: str = Field(
+        default="",
+        description="与男主的简短关系标签（4-10字，用于人物关系图连线，如：青梅竹马、同班女主、兄控妹妹、前女友、备胎同盟）",
+    )
 
 
 class NovelSummaryDossier(BaseModel):
+    story_synopsis: str = Field(
+        default="",
+        description="2-3句简明剧情简介（说清这部作品的背景设定、主线在讲什么与整体基调，尽量不剧透结局反转）",
+    )
+    genre_tags: list[str] = Field(
+        default_factory=list,
+        description="3-5个作品题材与风格标签（如 ['现代校园', '恋爱喜剧', '后宫爽文', '奇幻异能']）",
+    )
+    romance_structure: str = Field(
+        default="",
+        description="一句话概括感情线形态（如：单女主1v1纯爱 / 全员排他后宫 / 多角党争胃疼 / 伪纯爱扭曲拉扯）",
+    )
     is_partial_scan: bool = Field(
         default=False, description="是否仅为局部章节试扫（若是，严禁编造未扫描结局）"
     )

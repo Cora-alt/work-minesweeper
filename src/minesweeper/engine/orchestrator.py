@@ -110,6 +110,9 @@ class MinesweeperOrchestrator:
             )
             report.usage.elapsed_seconds = time.perf_counter() - t0
             md = render_markdown_report(report)
+            if save_report:
+                bl_sha = f"blacklist:{mt}:{normalize_name(report.work_title)}"
+                self.repo.save_scan_report(report, md, bl_sha)
             saved_path = save_report_markdown(report, md, self.settings.reports_dir) if save_report else None
             return report, md, saved_path
 

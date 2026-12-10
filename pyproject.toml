@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "work-minesweeper"
-version = "1.1.0"
-description = "面向纯爱/后宫爽文读者的双轨 AI 轻小说/漫画/动漫排雷软件（名称+作者全网风评深搜 + 本地正文显微审计 + 防剧透体检报告）"
-readme = "ANTIGRAVITY_HANDOFF.md"
+version = "1.2.0"
+description = "面向纯爱/后宫爽文读者的双轨 AI 轻小说/漫画/动漫排雷软件（图形化六维雷达 + 星轨人物关系图谱 + 历史纯爱排行榜 + 全网风评与正文显微审计）"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "openai>=1.50.0",
@@ -19,6 +19,7 @@ dependencies = [
     "pypdf>=5.0.0",
     "beautifulsoup4>=4.12.3",
     "charset-normalizer>=3.3.2",
+    "pillow>=10.0.0",
     "typer>=0.12.3",
     "rich>=13.7.1",
     "streamlit>=1.38.0",

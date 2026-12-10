@@ -13,6 +13,27 @@ from minesweeper.config import RulesConfig, load_settings
 from minesweeper.engine.orchestrator import MinesweeperOrchestrator
 from minesweeper.llm.client import create_llm_client
 from minesweeper.models import AuditReport
+from minesweeper.report.renderer import render_markdown_report
+from minesweeper.report.visuals import (
+    analyze_report_visuals,
+    build_chapter_timeline_svg,
+    build_character_cards_data,
+    build_character_gallery_html,
+    build_cross_media_and_isolated_html,
+    build_hero_overview_html,
+    build_history_leaderboard,
+    build_leaderboard_card_html,
+    build_leaderboard_summary_html,
+    build_radar_and_categories_html,
+    build_single_character_spotlight_html,
+    classify_boundary_tier,
+    classify_hit_category,
+    embed_svgs_as_data_uri,
+    group_hits_by_category,
+    render_html_report,
+    render_leaderboard_html_page,
+    render_spoiler_free_card_png,
+)
 from minesweeper.storage.blacklist_repo import BlacklistRepository
 from minesweeper.storage.database import DatabaseManager
 from minesweeper.storage.tieba_importer import TiebaThreadImporter
@@ -41,29 +62,56 @@ db = DatabaseManager(settings.db_path, settings.schema_path)
 repo = BlacklistRepository(db)
 
 
-def render_report_ui(report: AuditReport, markdown_text: str) -> None:
-    st.subheader(f"《{report.work_title}》体检结论：{report.verdict_badge}")
-    meta_bits: list[str] = []
-    if report.media_type_label:
-        meta_bits.append(f"载体：`{report.media_type_label}`")
-    if report.author_name:
-        meta_bits.append(f"作者：`{report.author_name}`")
-    if report.scanned_scope_note:
-        meta_bits.append(report.scanned_scope_note)
-    if meta_bits:
-        st.caption(" ｜ ".join(meta_bits))
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("🔴 S 级死刑", report.radar_counts.get("S", 0))
-    c2.metric("🟡 A 级微毒", report.radar_counts.get("A", 0))
-    c3.metric("🔵 B 级隔离", report.radar_counts.get("B", 0))
-    c4.metric("API 耗时", f"{report.usage.elapsed_seconds:.1f}s")
+def _st_html(html_content: str) -> None:
+    """安全渲染含 SVG 矢量图的 HTML（转为 Base64 data:image/svg+xml，避免被 Streamlit DOMPurify 过滤）。"""
+    st.html(embed_svgs_as_data_uri(html_content))
 
-    if report.verdict == "RED":
-        st.error(report.spoiler_free_advice)
-    elif report.verdict == "YELLOW":
-        st.warning(report.spoiler_free_advice)
-    else:
-        st.success(report.spoiler_free_advice)
+
+def _render_grouped_hits(hits: list[object], empty_text: str) -> None:
+    if not hits:
+        st.write(empty_text)
+        return
+    for cdef, items in group_hits_by_category(hits):  # type: ignore[arg-type]
+        st.markdown(f"#### {cdef.icon} {cdef.label}（{len(items)} 条）")
+        for i, h in enumerate(items, start=1):
+            tier_txt = ""
+            if classify_hit_category(h) == "boundary" and h.severity in ("S", "A"):
+                _, t_lbl = classify_boundary_tier(h)
+                tier_txt = f" ｜ `{t_lbl}`"
+            st.markdown(f"**{i}. `{h.rule_id}` · {h.spoiler_free_tag}**{tier_txt}（{h.chapter_or_ref}）")
+            if h.female_char or h.non_mc_entity:
+                st.caption(f"角色：{h.female_char or '-'} × 非男主对象：{h.non_mc_entity or '-'}")
+            st.write(h.detail_summary)
+            if h.evidence_quote:
+                st.info(f"📜 触发原文段落：\n\n{h.evidence_quote}")
+            if h.raw_slang_excerpt:
+                st.caption(f"💬 社区原帖/黑话摘录：{h.raw_slang_excerpt}")
+            if h.extra_note:
+                st.caption(f"判定补充：{h.extra_note}")
+            if h.source_urls:
+                st.markdown(" ".join(f"[来源{idx}]({u})" for idx, u in enumerate(h.source_urls[:4], start=1)))
+
+
+def render_report_ui(report: AuditReport, markdown_text: str, key_prefix: str = "main") -> None:
+    metrics = analyze_report_visuals(report)
+
+    # 顶部直球排雷 / 防剧透自由切换开关（默认直球排雷，点开分类卡即可直接核验原文段落）
+    bar_l, bar_r = st.columns([3, 1.4])
+    with bar_l:
+        st.caption(
+            "💡 所有雷达图与星轨人物关系图谱均由本地 Python 矢量引擎实时渲染，不依赖 AI 画图；"
+            "点击右侧任意雷点卡片即可原地展开触发原文段落，快速核验 AI 是否误判。"
+        )
+    with bar_r:
+        spoiler_safe = st.toggle(
+            "🙈 严格防剧透模式",
+            value=False,
+            help="开启后将隐藏角色姓名、人物关系图谱与触发原文段落；关闭时可直接原地展开核验。",
+            key=f"{key_prefix}_spoiler_safe_{report.work_title}_{report.generated_at}",
+        )
+
+    # 1. 第一屏「一屏定生死」清爽作品总览卡（安全分 + 题材/感情线结构 + 作品简介 + 三类读者适配灯 + 核心标签云）
+    _st_html(build_hero_overview_html(report, metrics, spoiler_safe=spoiler_safe))
 
     if report.clean_stats and report.clean_stats.empty_or_short_chapters >= 2:
         cs = report.clean_stats
@@ -73,141 +121,139 @@ def render_report_ui(report: AuditReport, markdown_text: str) -> None:
             f"（< 80 字，例如：{samples}），可能遗漏关键雷点，建议核对完整版 TXT。"
         )
 
-    if report.positive_signals:
-        st.info("正面/爽点信号：" + " ｜ ".join(f"✅ {s}" for s in report.positive_signals))
+    # 2. 清爽 3 个横向主标签页（取代原本底部 7~8 条冗长折叠条）
+    mc_card, heroine_cards = build_character_cards_data(report)
+    all_codex_cards = ([mc_card] if mc_card else []) + heroine_cards
+    b_cnt = len(report.b_hits)
 
-    st.markdown("### 🎯 一图流雷点雷达（严格零剧透）")
-    if report.radar_tags:
-        st.table(
-            [
-                {
-                    "等级": {"S": "🔴 S 级", "A": "🟡 A 级", "B": "🔵 B 级"}.get(
-                        str(t["severity"]), str(t["severity"])
-                    ),
-                    "防剧透标签": t["tag"],
-                    "命中次数": t["count"],
-                    "来源轨道": t["source"],
-                }
-                for t in report.radar_tags
-            ]
+    rtab_radar, rtab_chars, rtab_extra = st.tabs(
+        [
+            f"🕸️ 雷点雷达 & 分类速查（S×{len(report.s_hits)} · A×{len(report.a_hits)}）",
+            f"💞 人物关系图谱 & 男女主图鉴（{len(all_codex_cards)}人）",
+            f"🔗 跨载体 / 已化解记录({b_cnt}) & 导出",
+        ]
+    )
+
+    with rtab_radar:
+        # 左侧 6 维雷达 + 三档越界标尺，右侧原地可点开查原文的 6 大类雷点卡片（含 B 级直达）
+        _st_html(
+            build_radar_and_categories_html(
+                report,
+                metrics,
+                spoiler_safe=spoiler_safe,
+                auto_open_top=not spoiler_safe,
+            )
         )
-    else:
-        st.write("未检出任何雷点标签。")
-
-    st.markdown("### 🌐 跨载体 & 作者前科摘要（防剧透）")
-    st.write(f"**作者前科**：{report.author_summary_spoiler_free}")
-    if report.media_matrix:
-        st.table(
-            [
-                {"载体": m.media_format, "状态": m.status, "无剧透说明": m.spoiler_free_note}
-                for m in report.media_matrix
-            ]
-        )
-
-    st.markdown("### 🔒 剧透详情区（默认折叠，主动点击才展开）")
-
-    if report.summary_dossier is not None:
-        dos = report.summary_dossier
-        with st.expander("💍 [点击展开剧透] 全书感情线总结：最终归宿 & 男女主双侧雷点档案", expanded=False):
-            st.markdown(f"#### 结局类型：`{dos.ending_type}`")
-            st.info(f"**男主最后和谁在一起了**：{dos.final_partner_summary or '暂未明确'}")
-            if dos.overall_romance_verdict:
-                st.write(f"**全书感情线总评**：{dos.overall_romance_verdict}")
-
-            st.divider()
-            st.markdown(f"#### 👤 男主档案：{dos.protagonist.name}")
-            st.write(f"**性格与行动力**：{dos.protagonist.personality_and_agency or '-'}")
-            mc_c1, mc_c2 = st.columns(2)
-            with mc_c1:
-                st.markdown("**男主侧雷点**")
-                if dos.protagonist.red_flags:
-                    for rf in dos.protagonist.red_flags:
-                        st.markdown(f"- 🔴 {rf}")
-                else:
-                    st.caption("未见明显送女/龟男雷点。")
-            with mc_c2:
-                st.markdown("**男主侧爽点 / 加分项**")
-                if dos.protagonist.strengths:
-                    for sp in dos.protagonist.strengths:
-                        st.markdown(f"- ✅ {sp}")
-                else:
-                    st.caption("暂无突出爽点记录。")
-
-            st.divider()
-            st.markdown("#### 👩 主要女性角色逐人排雷卡片")
-            excl_icon = {
-                "纯爱排他": "💎 纯爱排他",
-                "微毒需观察": "⚠️ 微毒需观察",
-                "踩雷重灾区": "💣 踩雷重灾区",
-                "信息不足": "❓ 信息不足",
-            }
-            if dos.heroines:
-                cols = st.columns(2)
-                for idx_h, h in enumerate(dos.heroines):
-                    with cols[idx_h % 2]:
-                        with st.container(border=True):
-                            st.markdown(
-                                f"**{h.name}**（{h.role_position}） · {excl_icon.get(h.exclusivity_rating, h.exclusivity_rating)}"
-                            )
-                            st.caption(f"最终归宿：{h.ending_relationship or '-'}")
-                            if h.red_flags:
-                                for rf in h.red_flags:
-                                    st.markdown(f"- ⚠️ {rf}")
-                            else:
-                                st.markdown("- ✅ 未见对非男主越界或背刺雷点")
-                            if h.highlights:
-                                st.caption("亮点：" + "；".join(h.highlights))
+        if metrics.timeline_points:
+            if spoiler_safe:
+                st.info(f"📈 全书爆雷节奏：{metrics.timeline_pattern}（防剧透模式下已隐藏详细章节时间轴）")
             else:
-                st.caption("暂未提取到主要女性角色档案。")
+                st.markdown("##### 📈 全书雷点章节分布时间轴")
+                _st_html(build_chapter_timeline_svg(metrics))
 
-    with st.expander(f"🔴 [点击展开剧透] S 级核爆取证明细（{len(report.s_hits)} 条）", expanded=False):
-        if not report.s_hits:
-            st.write("无 S 级命中。")
-        for i, h in enumerate(report.s_hits, start=1):
-            st.markdown(f"**{i}. `{h.rule_id}` · {h.spoiler_free_tag}**（{h.chapter_or_ref}）")
-            if h.female_char or h.non_mc_entity:
-                st.caption(f"角色：{h.female_char or '-'} × 非男主对象：{h.non_mc_entity or '-'}")
-            st.write(h.detail_summary)
-            if h.evidence_quote:
-                st.info(f"原文摘录：{h.evidence_quote}")
-            if h.extra_note:
-                st.caption(f"判定补充：{h.extra_note}")
-            if h.source_urls:
-                st.markdown(" ".join(f"[来源{idx}]({u})" for idx, u in enumerate(h.source_urls[:4], start=1)))
+    with rtab_chars:
+        if spoiler_safe:
+            st.info(
+                "🙈 当前已开启「严格防剧透模式」，已自动隐藏人物关系星轨图谱、角色姓名与结局归宿。"
+                "如需查看人物关系图谱与男女主排雷图鉴，请关闭右上角防剧透开关。"
+            )
+        elif report.summary_dossier is not None or all_codex_cards:
+            # 顶部内嵌有机星轨圆章 + 贝塞尔曲线人物关系图谱 + 全角色洁净度总览 + 男女主迷你 5 维雷达图鉴
+            _st_html(build_character_gallery_html(report))
 
-    with st.expander(f"🟡 [点击展开剧透] A 级微毒 / 时代雷预警（{len(report.a_hits)} 条）", expanded=False):
-        if not report.a_hits:
-            st.write("无 A 级命中。")
-        for i, h in enumerate(report.a_hits, start=1):
-            st.markdown(f"**{i}. `{h.rule_id}` · {h.spoiler_free_tag}**（{h.chapter_or_ref}）")
-            if h.female_char or h.non_mc_entity:
-                st.caption(f"角色：{h.female_char or '-'} × 非男主对象：{h.non_mc_entity or '-'}")
-            st.write(h.detail_summary)
-            if h.evidence_quote:
-                st.info(f"原文摘录：{h.evidence_quote}")
-            if h.extra_note:
-                st.caption(f"判定补充：{h.extra_note}")
-
-    with st.expander(f"🔍 [点击展开剧透] 跨卷重点监控人物对（{len(report.watchlist_pairs)} 组）", expanded=False):
-        if report.watchlist_pairs:
-            st.table(report.watchlist_pairs)
+            if all_codex_cards:
+                st.divider()
+                st.markdown("#### 🎯 单角色精准雷点定位器（聚焦追查专属时间轴与触发原文）")
+                card_labels = [
+                    (
+                        f"{'👤' if c.is_protagonist else '👩'} {c.name}（{c.rating_label} · {c.score}分"
+                        + (f" · S×{len(c.linked_s_hits)}" if c.linked_s_hits else "")
+                        + (f" · A×{len(c.linked_a_hits)}" if c.linked_a_hits else "")
+                        + "）"
+                    )
+                    for c in all_codex_cards
+                ]
+                picked_idx = st.selectbox(
+                    "选择要定位的角色",
+                    list(range(len(all_codex_cards))),
+                    format_func=lambda idx: card_labels[idx],
+                    key=f"{key_prefix}_codex_pick_{report.work_title}_{report.generated_at}",
+                )
+                picked_card = all_codex_cards[int(picked_idx)]
+                _st_html(build_single_character_spotlight_html(picked_card, max_chapter=metrics.max_chapter))
+                char_hits = [*picked_card.linked_s_hits, *picked_card.linked_a_hits, *picked_card.linked_b_hits]
+                if char_hits:
+                    st.markdown(f"##### 🔎 「{picked_card.name}」全部关联取证明细与原文段落（共 {len(char_hits)} 条）")
+                    _render_grouped_hits(char_hits, "该角色暂无直接关联取证。")
+                else:
+                    st.success(f"「{picked_card.name}」在当前已扫描范围内未直接命中 S / A / B 级雷点条目。")
         else:
-            st.write("暂无重点监控人物对。")
+            st.info("本次扫描暂未提取到结构化角色档案（纯简短黑名单或冷门空检）。")
 
-    with st.expander(f"🔵 [点击展开] B 级隔离观察 & 存疑传闻（{len(report.b_hits)} 条）", expanded=False):
-        if not report.b_hits:
-            st.write("无 B 级隔离项。")
-        for i, h in enumerate(report.b_hits, start=1):
-            st.markdown(f"**{i}. `{h.rule_id}` · {h.spoiler_free_tag}**（{h.chapter_or_ref}）")
-            st.write(h.detail_summary)
-            if h.extra_note:
-                st.caption(h.extra_note)
+    with rtab_extra:
+        # 跨载体安全矩阵 & 作者前科
+        _st_html(build_cross_media_and_isolated_html(report))
 
-    if report.web_sources:
-        with st.expander(
-            f"🔗 [点击展开] 本次全网风评参考社区帖子与原链接（{len(report.web_sources)} 条）",
-            expanded=False,
-        ):
+        # 导出按钮栏
+        st.markdown("#### 📦 一键导出报告（零剧透分享卡 / 独立交互 HTML / Markdown）")
+        final_md = markdown_text or render_markdown_report(report)
+        html_export = render_html_report(report)
+        png_bytes = render_spoiler_free_card_png(report, metrics)
+
+        dl1, dl2, dl3 = st.columns(3)
+        with dl1:
+            st.download_button(
+                label="🖼️ 下载零剧透一图流分享卡 (.png)",
+                data=png_bytes,
+                file_name=f"{report.work_title}_零剧透排雷卡.png",
+                mime="image/png",
+                use_container_width=True,
+                key=f"{key_prefix}_dl_png_{report.work_title}_{report.generated_at}",
+            )
+        with dl2:
+            st.download_button(
+                label="🌐 下载可视化体检报告 (.html)",
+                data=html_export,
+                file_name=f"{report.work_title}_可视化排雷报告.html",
+                mime="text/html",
+                use_container_width=True,
+                key=f"{key_prefix}_dl_html_{report.work_title}_{report.generated_at}",
+            )
+        with dl3:
+            st.download_button(
+                label="📥 下载 Markdown 报告 (.md)",
+                data=final_md,
+                file_name=f"{report.work_title}_排雷报告.md",
+                mime="text/markdown",
+                use_container_width=True,
+                key=f"{key_prefix}_dl_md_{report.work_title}_{report.generated_at}",
+            )
+
+        st.divider()
+        c_iso, c_watch = st.columns([1.2, 1])
+        with c_iso:
+            st.markdown(f"#### 🔵 B 级已化解 / 冷拒搭讪隔离记录（{len(report.b_hits)} 条 · 严格记 0 风险）")
+            if report.b_hits:
+                if spoiler_safe:
+                    st.info(f"共有 {len(report.b_hits)} 条已化解/冷拒记录（不计入六维雷点雷达）；关闭防剧透模式可查看明细。")
+                else:
+                    _render_grouped_hits(report.b_hits, "无 B 级隔离项。")
+            else:
+                st.caption("无 B 级隔离项。")
+
+        with c_watch:
+            st.markdown(f"#### 🔍 跨卷重点监控人物对（{len(report.watchlist_pairs)} 组）")
+            if report.watchlist_pairs:
+                if spoiler_safe:
+                    st.info(f"共记录 {len(report.watchlist_pairs)} 组跨卷监控人物对（防剧透模式下隐藏姓名）。")
+                else:
+                    st.table(report.watchlist_pairs)
+            else:
+                st.caption("暂无重点监控人物对。")
+
+        if report.web_sources:
+            st.divider()
+            st.markdown(f"#### 🔗 本次全网风评参考社区帖子与原链接（{len(report.web_sources)} 条）")
             for idx_s, src in enumerate(report.web_sources, start=1):
                 comm = src.get("community", "网页")
                 dim = src.get("dimension", "")
@@ -215,13 +261,6 @@ def render_report_ui(report: AuditReport, markdown_text: str) -> None:
                 url_s = src.get("url", "")
                 dim_part = f" · {dim}" if dim else ""
                 st.markdown(f"{idx_s}. `[{comm}{dim_part}]` [{title_s}]({url_s})")
-
-    st.download_button(
-        label="📥 下载完整防剧透 Markdown 体检报告",
-        data=markdown_text,
-        file_name=f"{report.work_title}_排雷报告.md",
-        mime="text/markdown",
-    )
 
 
 st.title("🛡️ 轻小说 / 漫画 / 动漫扫雷助手 · Work Minesweeper")
@@ -232,7 +271,7 @@ st.caption(
 )
 
 tab_scan, tab_reports, tab_blacklist, tab_rules, tab_settings = st.tabs(
-    ["🔍 作品排雷体检", "📂 历史体检报告", "📚 本地黑名单库", "⚙️ 排雷规则预设", "🔑 API 与软件设置"]
+    ["🔍 作品排雷体检", "🏆 历史纯爱排行榜", "📚 本地黑名单库", "⚙️ 排雷规则预设", "🔑 API 与软件设置"]
 )
 
 with tab_scan:
@@ -312,43 +351,88 @@ with tab_scan:
                 "解码防吞黑话并交叉核验跨载体差异。"
             )
 
+        def _run_web_audit(params: dict[str, object], *, force_deep: bool = False) -> None:
+            status_box = st.empty()
+            pbar = st.progress(0.15, text="正在准备全网风评检索...")
+            orch = MinesweeperOrchestrator(settings)
+
+            def _on_web_status(msg: str) -> None:
+                status_box.info(msg)
+                if "第一轮" in msg:
+                    pbar.progress(0.35, text=msg)
+                elif "第二轮" in msg:
+                    pbar.progress(0.58, text=msg)
+                elif "黑话解码" in msg:
+                    pbar.progress(0.75, text=msg)
+                elif "合成折叠区" in msg:
+                    pbar.progress(0.90, text=msg)
+
+            rep, md_txt, saved_p = orch.scan(
+                file_path=None,
+                work_title=str(params["title"]),
+                author_name=str(params["author"]) or None,
+                media_type=str(params["media_type"]),
+                aliases=str(params["aliases"]),
+                focus_hint=str(params["focus"]),
+                enable_web=True,
+                deep_web=True if force_deep else bool(params["deep_mode"]),
+                force=True if force_deep else bool(params["force"]),
+                enable_summary=True if force_deep else bool(params["enable_summary"]),
+                save_report=True,
+                on_status=_on_web_status,
+            )
+            pbar.progress(1.0, text="全网风评排雷完成！")
+            if saved_p:
+                status_box.success(f"排雷报告已保存并同步入纯爱排行榜：{saved_p.name}")
+            st.session_state["last_web_scan"] = {
+                "report": rep,
+                "md_text": md_txt,
+                "params": params,
+            }
+
         if st.button("🚀 开始全网风评排雷", type="primary", use_container_width=True, key="btn_web_scan"):
             if not web_title_input.strip():
                 st.error("请至少输入一个作品名称！")
             else:
-                status_box = st.empty()
-                pbar = st.progress(0.15, text="正在准备全网风评检索...")
-                orch = MinesweeperOrchestrator(settings)
-
-                def _on_web_status(msg: str) -> None:
-                    status_box.info(msg)
-                    if "第一轮" in msg:
-                        pbar.progress(0.35, text=msg)
-                    elif "第二轮" in msg:
-                        pbar.progress(0.58, text=msg)
-                    elif "黑话解码" in msg:
-                        pbar.progress(0.75, text=msg)
-                    elif "合成折叠区" in msg:
-                        pbar.progress(0.90, text=msg)
-
-                report, md_text, saved_path = orch.scan(
-                    file_path=None,
-                    work_title=web_title_input.strip(),
-                    author_name=web_author_input.strip() or None,
-                    media_type=selected_media,
-                    aliases=web_alias_input.strip(),
-                    focus_hint=web_focus_input.strip(),
-                    enable_web=True,
-                    deep_web=web_deep_mode,
-                    force=web_force_scan,
-                    enable_summary=web_enable_summary,
-                    save_report=True,
-                    on_status=_on_web_status,
+                _run_web_audit(
+                    {
+                        "title": web_title_input.strip(),
+                        "author": web_author_input.strip(),
+                        "media_type": selected_media,
+                        "aliases": web_alias_input.strip(),
+                        "focus": web_focus_input.strip(),
+                        "deep_mode": web_deep_mode,
+                        "enable_summary": web_enable_summary,
+                        "force": web_force_scan,
+                    },
+                    force_deep=False,
                 )
-                pbar.progress(1.0, text="全网风评排雷完成！")
-                if saved_path:
-                    status_box.success(f"防剧透报告已保存：{saved_path.name}")
-                render_report_ui(report, md_text)
+
+        last_web = st.session_state.get("last_web_scan")
+        if last_web is not None:
+            lw_rep: AuditReport = last_web["report"]
+            lw_md: str = last_web["md_text"]
+            lw_params: dict[str, object] = last_web["params"]
+            is_blacklist_only = (
+                not lw_rep.track2_executed
+                and "本地 SQLite 黑名单" in (lw_rep.scanned_scope_note or "")
+            )
+            if is_blacklist_only:
+                bl_c1, bl_c2 = st.columns([2.6, 1.4], vertical_alignment="center")
+                with bl_c1:
+                    st.warning(
+                        f"⚡ **本地黑名单快查秒命中《{lw_rep.work_title}》**（仅展示了本地简短入库摘要，暂缺全网多源争议、角色排雷图鉴与星轨人物关系图；已自动入榜）。"
+                    )
+                with bl_c2:
+                    if st.button(
+                        "🌐 继续深度联网获取（补全风评与图谱）",
+                        type="primary",
+                        use_container_width=True,
+                        key=f"btn_upgrade_deep_{lw_rep.work_title}_{lw_rep.generated_at}",
+                    ):
+                        _run_web_audit(lw_params, force_deep=True)
+                        st.rerun()
+            render_report_ui(lw_rep, lw_md, key_prefix="web_scan")
     else:
         col_l, col_r = st.columns([2, 1])
         samples_dir = settings.project_root / "data" / "samples"
@@ -443,38 +527,245 @@ with tab_scan:
                     )
                     pbar.progress(1.0, text="排雷完成！")
                     if saved_path:
-                        status_box.success(f"防剧透报告已保存：{saved_path.name}")
-                    render_report_ui(report, md_text)
+                        status_box.success(f"防剧透报告已保存并同步入纯爱排行榜：{saved_path.name}")
+                    st.session_state["last_file_scan"] = {"report": report, "md_text": md_text}
                 finally:
                     if tmp_path and tmp_path.exists():
                         tmp_path.unlink(missing_ok=True)
 
+        last_file = st.session_state.get("last_file_scan")
+        if last_file is not None:
+            render_report_ui(last_file["report"], last_file["md_text"], key_prefix="text_scan")
+
 with tab_reports:
-    st.markdown("### 📂 已生成的防剧透体检报告（默认折叠剧透）")
-    report_files = sorted(
-        settings.reports_dir.glob("*.md"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
+    st.markdown("### 🏆 历史体检纯爱度排行榜（纯爱度越高排名越靠前 · 点击作品直达详情）")
+    hist_view = st.radio(
+        "视图切换",
+        ["🏆 纯爱度排行榜（交互式榜单 + 详情直达）", "📝 原始 Markdown 报告文件（data/reports/）"],
+        horizontal=True,
+        key="history_view_mode",
     )
-    if not report_files:
-        st.info("还没有生成过报告，去「🔍 塞作品排雷」跑第一本吧！")
-    else:
-        picked_name = st.selectbox("选择要查看的历史报告", [p.name for p in report_files])
-        picked_path = settings.reports_dir / picked_name
-        md_content = picked_path.read_text(encoding="utf-8")
-        col_dl, col_del = st.columns([3, 1])
-        with col_dl:
-            st.download_button(
-                "📥 下载此 Markdown 报告",
-                data=md_content,
-                file_name=picked_name,
-                mime="text/markdown",
+    if hist_view.startswith("🏆"):
+        all_db_rows = repo.list_scan_reports_full(limit=200)
+        if not all_db_rows:
+            st.info("数据库里还没有保存过扫描记录，去「🔍 作品排雷体检」跑第一本吧！")
+        else:
+            # 筛选与排序工具栏
+            fc1, fc2, fc3, fc4 = st.columns([2.2, 1.3, 1.3, 1.4])
+            with fc1:
+                lb_query = st.text_input(
+                    "🔎 搜书名 / 作者",
+                    placeholder="输入关键词快速定位历史作品...",
+                    key="lb_search_q",
+                )
+            with fc2:
+                lb_verdict = st.selectbox(
+                    "定级筛选",
+                    ["ALL", "GREEN", "YELLOW", "RED"],
+                    format_func=lambda k: {
+                        "ALL": "全部定级",
+                        "GREEN": "🟢 放心冲",
+                        "YELLOW": "🟡 谨慎入坑",
+                        "RED": "🔴 核爆避雷",
+                    }[k],
+                    key="lb_verdict_filter",
+                )
+            with fc3:
+                lb_media = st.selectbox(
+                    "载体筛选",
+                    ["ALL", "novel", "manga", "anime", "game", "mixed"],
+                    format_func=lambda k: {
+                        "ALL": "全部载体",
+                        "novel": "📖 轻小说/网文",
+                        "manga": "🖼️ 漫画",
+                        "anime": "🎬 动漫",
+                        "game": "🎮 Galgame",
+                        "mixed": "🌐 综合",
+                    }[k],
+                    key="lb_media_filter",
+                )
+            with fc4:
+                lb_sort = st.selectbox(
+                    "排序方式",
+                    ["pure_desc", "pure_asc", "recent"],
+                    format_func=lambda k: {
+                        "pure_desc": "🏆 纯爱度最高优先",
+                        "pure_asc": "💣 核爆踩雷倒序",
+                        "recent": "🕒 最近扫描优先",
+                    }[k],
+                    key="lb_sort_mode",
+                )
+
+            opt_c1, opt_c2 = st.columns([2.5, 1.5])
+            with opt_c1:
+                lb_dedup = st.checkbox(
+                    "同名作品只保留最新一版（推荐，保持榜单整洁）",
+                    value=True,
+                    key="lb_dedup_latest",
+                )
+
+            lb_entries = build_history_leaderboard(
+                all_db_rows,
+                dedup_latest=lb_dedup,
+                sort_by=lb_sort,
+                search_query=lb_query,
+                verdict_filter=lb_verdict,
+                media_filter=lb_media,
             )
-        with col_del:
-            if st.button("🗑️ 删除此报告"):
-                picked_path.unlink(missing_ok=True)
-                st.rerun()
-        st.markdown(md_content, unsafe_allow_html=True)
+
+            with opt_c2:
+                if lb_entries:
+                    st.download_button(
+                        "📥 导出纯爱度排行榜 (.html)",
+                        data=render_leaderboard_html_page(lb_entries),
+                        file_name="作品排雷纯爱度排行榜.html",
+                        mime="text/html",
+                        use_container_width=True,
+                        key="lb_export_html",
+                    )
+
+            if not lb_entries:
+                st.warning("当前筛选条件下没有匹配的历史作品，试试清空关键词或放宽筛选。")
+            else:
+                _st_html(build_leaderboard_summary_html(lb_entries))
+                selected_rid = st.session_state.get("selected_history_report_id")
+
+                # 如果选中的记录已不在当前榜单中，重置选中态
+                valid_ids = {e.report_id for e in lb_entries}
+                if selected_rid not in valid_ids:
+                    selected_rid = None
+                    st.session_state["selected_history_report_id"] = None
+
+                # 若已点击展开某部作品，置顶展示「返回榜单 / 深度联网补全」按钮与完整可视化详情
+                if selected_rid is not None:
+                    picked_entry = next(e for e in lb_entries if e.report_id == selected_rid)
+                    picked_rep = picked_entry.report
+                    is_hist_bl_only = bool(
+                        picked_rep is not None
+                        and not picked_rep.track1_executed
+                        and not picked_rep.track2_executed
+                        and "本地 SQLite 黑名单" in (picked_rep.scanned_scope_note or "")
+                    )
+                    if is_hist_bl_only and picked_rep is not None:
+                        hdr_c1, hdr_c2, hdr_c3 = st.columns([3.0, 1.5, 0.9])
+                    else:
+                        hdr_c1, hdr_c3 = st.columns([4.2, 1.0])
+                        hdr_c2 = None
+                    with hdr_c1:
+                        st.info(
+                            f"正在查看第 **#{picked_entry.rank}** 名：《{picked_entry.work_title}》"
+                            f"（纯爱度：{picked_entry.pure_love_score if picked_entry.pure_love_score is not None else '情报不足'}/100）"
+                        )
+                    if hdr_c2 is not None and picked_rep is not None:
+                        with hdr_c2:
+                            if st.button(
+                                "🌐 深度联网补全风评",
+                                type="primary",
+                                use_container_width=True,
+                                key=f"lb_deep_{picked_entry.report_id}",
+                            ):
+                                with st.spinner(f"正在深度联网补全《{picked_rep.work_title}》全网风评与人物关系图谱..."):
+                                    orch = MinesweeperOrchestrator(settings)
+                                    orch.scan(
+                                        file_path=None,
+                                        work_title=picked_rep.work_title,
+                                        author_name=picked_rep.author_name or None,
+                                        media_type=picked_rep.media_type or "mixed",
+                                        enable_web=True,
+                                        deep_web=True,
+                                        force=True,
+                                        enable_summary=True,
+                                        save_report=True,
+                                    )
+                                newest = repo.list_scan_reports(limit=1)
+                                if newest:
+                                    st.session_state["selected_history_report_id"] = int(newest[0]["id"])
+                                st.rerun()
+                    with hdr_c3:
+                        if st.button("⬆️ 收起详情", use_container_width=True, key="lb_close_detail"):
+                            st.session_state["selected_history_report_id"] = None
+                            st.rerun()
+                    if picked_rep is not None:
+                        render_report_ui(
+                            picked_rep,
+                            picked_entry.markdown_text,
+                            key_prefix=f"hist_{picked_entry.report_id}",
+                        )
+                    st.divider()
+
+                def _render_card_cell(entry_item: object, *, is_podium: bool = False) -> None:
+                    e = entry_item  # type: ignore[assignment]
+                    is_cur = e.report_id == selected_rid
+                    _st_html(build_leaderboard_card_html(e, is_selected=is_cur, podium=is_podium))
+                    b1, b2 = st.columns([3.4, 1.0])
+                    with b1:
+                        if st.button(
+                            "✅ 已展开体检" if is_cur else "🔍 详情",
+                            type="primary" if is_cur else "secondary",
+                            use_container_width=True,
+                            key=f"lb_view_{e.report_id}",
+                        ):
+                            st.session_state["selected_history_report_id"] = None if is_cur else e.report_id
+                            st.rerun()
+                    with b2:
+                        if st.button(
+                            "🗑️",
+                            help="删除这条历史扫描记录",
+                            use_container_width=True,
+                            key=f"lb_del_{e.report_id}",
+                        ):
+                            repo.delete_scan_report(e.report_id)
+                            if st.session_state.get("selected_history_report_id") == e.report_id:
+                                st.session_state["selected_history_report_id"] = None
+                            st.rerun()
+
+                show_podium = lb_sort == "pure_desc" and len(lb_entries) >= 2 and not lb_query.strip()
+                podium_items = lb_entries[:3] if show_podium else []
+                grid_items = lb_entries[3:] if show_podium else lb_entries
+
+                if podium_items:
+                    st.markdown("#### 👑 纯爱殿堂 TOP 3 领奖台")
+                    pod_cols = st.columns(len(podium_items))
+                    for col_p, p_entry in zip(pod_cols, podium_items, strict=False):
+                        with col_p:
+                            _render_card_cell(p_entry, is_podium=True)
+
+                if grid_items:
+                    if podium_items:
+                        st.markdown("#### 🗂️ 全部榜单图鉴墙（点击卡片下方「🔍 详情」直达雷达与星轨图谱）")
+                    else:
+                        st.caption("👇 点击任意作品卡片下方「🔍 详情」直达六维雷达与星轨人物关系图谱。")
+                    for row_start in range(0, len(grid_items), 3):
+                        chunk_items = grid_items[row_start : row_start + 3]
+                        grid_cols = st.columns(3)
+                        for col_g, g_entry in zip(grid_cols, chunk_items, strict=False):
+                            with col_g:
+                                _render_card_cell(g_entry, is_podium=False)
+    else:
+        report_files = sorted(
+            settings.reports_dir.glob("*.md"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not report_files:
+            st.info("还没有生成过 Markdown 文件，去「🔍 作品排雷体检」跑第一本吧！")
+        else:
+            picked_name = st.selectbox("选择要查看的历史 Markdown 文件", [p.name for p in report_files])
+            picked_path = settings.reports_dir / picked_name
+            md_content = picked_path.read_text(encoding="utf-8")
+            col_dl, col_del = st.columns([3, 1])
+            with col_dl:
+                st.download_button(
+                    "📥 下载此 Markdown 报告",
+                    data=md_content,
+                    file_name=picked_name,
+                    mime="text/markdown",
+                )
+            with col_del:
+                if st.button("🗑️ 删除此报告"):
+                    picked_path.unlink(missing_ok=True)
+                    st.rerun()
+            st.markdown(md_content, unsafe_allow_html=True)
 
 with tab_blacklist:
     st.markdown("### 🔎 零 Token 秒查本地黑名单")
@@ -489,7 +780,7 @@ with tab_blacklist:
                 blacklist_record=hit,
                 scanned_scope_note="本地 SQLite 黑名单秒查",
             )
-            render_report_ui(rep, "")
+            render_report_ui(rep, "", key_prefix="blacklist_lookup")
         else:
             st.info(f"本地黑名单暂未收录《{q_title.strip()}》，可切到「🔍 塞作品排雷」进行全网排雷。")
 
@@ -612,17 +903,48 @@ with tab_rules:
     st.markdown("### ⚙️ 个人口味预设模板一键切换")
     presets_map = list_rule_presets()
     preset_labels = {
-        "strict_harem": "🔥 纯爱后宫爽文严苛版（推荐：接受排他后宫、代入男主视角、零擦边豁免）",
+        "possessive_exclusive": "👑 占有欲绝对排他版（处女洁癖 · 拒前任/白月光/兄控塞男友/结局配平/女配暧昧/风能进男主不能进，男主别太龟即可）",
+        "strict_harem": "🔥 纯爱后宫爽文严苛版（接受排他后宫、代入男主视角、零擦边豁免）",
         "pure_love_1v1": "💎 纯爱 1v1 洁癖版（严控双向唯一，拒绝后宫与党争）",
         "light_anti_ntr": "🛡️ 轻度避 NTR 版（严打实质绿帽/送女/场外背刺，放宽老番搞笑福利）",
     }
     if presets_map:
-        p_keys = list(presets_map.keys())
+        preferred_order = ["possessive_exclusive", "strict_harem", "pure_love_1v1", "light_anti_ntr"]
+        p_keys = [k for k in preferred_order if k in presets_map] + [
+            k for k in presets_map.keys() if k not in preferred_order
+        ]
         chosen_preset = st.selectbox(
             "选择一套排雷口味预设模板",
             p_keys,
             format_func=lambda k: preset_labels.get(k, k),
         )
+        # 直观展示选中预设的核心红线摘要，无需啃 YAML 就能一眼看懂
+        try:
+            preview_cfg = RulesConfig.model_validate(
+                yaml.safe_load(presets_map[chosen_preset].read_text(encoding="utf-8"))
+            )
+            with st.expander(
+                f"👀 预览该预设的判雷标准（S级 {len(preview_cfg.severity_rules.S_CRITICAL_KILL.rules)} 条 · "
+                f"A级 {len(preview_cfg.severity_rules.A_MICRO_TOXIN_WARN.rules)} 条 · "
+                f"B级 {len(preview_cfg.severity_rules.B_ISOLATED_NOTE.rules)} 条）",
+                expanded=True,
+            ):
+                if preview_cfg.user_profile.likes:
+                    st.markdown("**核心口味原则：**")
+                    for lk in preview_cfg.user_profile.likes:
+                        st.markdown(f"- {lk}")
+                c_rs, c_ra = st.columns(2)
+                with c_rs:
+                    st.markdown("**🔴 S 级一票否决红线**")
+                    for r in preview_cfg.severity_rules.S_CRITICAL_KILL.rules:
+                        st.markdown(f"- `{r.id}` **{r.spoiler_free_tag}**")
+                with c_ra:
+                    st.markdown("**🟡 A 级微毒 / 福利预警**")
+                    for r in preview_cfg.severity_rules.A_MICRO_TOXIN_WARN.rules:
+                        st.markdown(f"- `{r.id}` **{r.spoiler_free_tag}**")
+        except Exception:
+            pass
+
         col_p1, col_p2 = st.columns([1, 1])
         with col_p1:
             if st.button("✨ 应用此预设模板到当前规则库", type="primary"):

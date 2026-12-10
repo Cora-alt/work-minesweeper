@@ -87,9 +87,60 @@ def test_dossier_is_strictly_folded_below_spoiler_barrier() -> None:
 
 def test_all_rule_presets_are_valid_yaml_configs() -> None:
     presets = list_rule_presets()
-    assert {"strict_harem", "pure_love_1v1", "light_anti_ntr"}.issubset(presets.keys())
+    assert {"strict_harem", "pure_love_1v1", "light_anti_ntr", "possessive_exclusive"}.issubset(presets.keys())
     for name, path in presets.items():
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         cfg = RulesConfig.model_validate(data)
         assert len(cfg.severity_rules.S_CRITICAL_KILL.rules) >= 6, f"Preset {name} missing S rules"
+
+
+def test_possessive_exclusive_preset_enforces_s09_s10_and_side_female_intimacy() -> None:
+    from minesweeper.engine.judge import RuleJudge
+    from minesweeper.models import AtomicFact
+    from minesweeper.track1_text.prompts import build_atomic_extraction_system_prompt
+
+    presets = list_rule_presets()
+    raw = yaml.safe_load(presets["possessive_exclusive"].read_text(encoding="utf-8"))
+    rules = RulesConfig.model_validate(raw)
+
+    # 1. Prompt 自动注入个人红线偏好与 S09 / S10 检测指令
+    sys_prompt = build_atomic_extraction_system_prompt(rules)
+    assert "S09_BAIT_BOYFRIEND_OR_END_PAIRING" in sys_prompt
+    assert "S10_DOUBLE_STANDARD_FAVORITISM" in sys_prompt
+    assert "风能进雨能进就是男主不能进" in sys_prompt
+
+    # 2. 确定性裁决器精准命中：兄控妹妹塞男友(S09) + 风能进男主不能进(S10) + 女配与男配身体暧昧(S02)
+    judge = RuleJudge(rules, "possessive_test")
+    facts = [
+        AtomicFact(
+            female_char="兄控妹妹甲",
+            non_mc_entity="空降男友",
+            female_role_hint="side_female",
+            category="bait_pairing",
+            action_or_attitude="前期以兄控卖点吸引读者，后期突然冒出男友。",
+            chapter="第88章",
+        ),
+        AtomicFact(
+            female_char="女主乙",
+            non_mc_entity="贵族老师",
+            female_role_hint="core_heroine",
+            category="favoritism_double_standard",
+            action_or_attitude="愿意向贵族脱衣侍奉，男主救下后却捂住身体不让男主看并斥责男主。",
+            chapter="第42章",
+        ),
+        AtomicFact(
+            female_char="女配丙",
+            non_mc_entity="配角男丁",
+            female_role_hint="side_female",
+            category="intimacy_boundary",
+            action_or_attitude="女配丙与配角男丁在房间内身体贴靠暧昧互动。",
+            chapter="第19章",
+        ),
+    ]
+    report = judge.judge(work_title="占有欲预设验证", atomic_facts=facts)
+    assert report.verdict == "RED"
+    hit_ids = {h.rule_id for h in report.s_hits}
+    assert "S09_BAIT_BOYFRIEND_OR_END_PAIRING" in hit_ids
+    assert "S10_DOUBLE_STANDARD_FAVORITISM" in hit_ids
+    assert "S02_NON_MC_INTIMACY" in hit_ids
 

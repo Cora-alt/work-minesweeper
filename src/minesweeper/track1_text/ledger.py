@@ -191,7 +191,7 @@ class LedgerManager:
 
         lines: list[str] = []
         groups = [
-            ("男主", lambda r: r.role_tier == "mc"),
+            ("男主本名及全部已知匿名马甲（严禁误判为陌生人/第三者/男主接盘！）", lambda r: r.role_tier == "mc"),
             ("核心女主", lambda r: r.role_tier == "core_heroine"),
             ("候选后宫", lambda r: r.role_tier == "candidate_harem"),
             ("纯配角女性（隔离防误杀参考）", lambda r: r.role_tier == "side_female"),
@@ -203,7 +203,8 @@ class LedgerManager:
                 continue
             items = []
             for r in matched[:12]:
-                alias_str = f"（别名:{'/'.join(r.aliases[:3])}）" if r.aliases else ""
+                alias_lim = 10 if r.role_tier == "mc" else 3
+                alias_str = f"（别名/马甲:{'/'.join(r.aliases[:alias_lim])}）" if r.aliases else ""
                 watch = " [★重点监控]" if r.watchlist else ""
                 partners = f" [密切男配:{','.join(r.close_non_mc_partners[:2])}]" if r.close_non_mc_partners else ""
                 items.append(f"{r.canonical_name}{alias_str}{watch}{partners}")

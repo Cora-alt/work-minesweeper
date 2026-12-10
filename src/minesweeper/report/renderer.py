@@ -170,18 +170,38 @@ def render_markdown_report(report: AuditReport) -> str:
             "",
             f"### 2. 男主档案：{dos.protagonist.name}",
             f"- **性格与行动力**：{dos.protagonist.personality_and_agency or '-'}",
+            *(
+                [f"- **男主风评评分**：`{dos.protagonist.reputation_score}/100`"]
+                if dos.protagonist.reputation_score is not None
+                else []
+            ),
+            *(
+                [f"- **男主风评评价**：{dos.protagonist.reputation_summary}"]
+                if dos.protagonist.reputation_summary
+                else []
+            ),
+            *(
+                ["- **风评标签**：" + " / ".join(f"`{t}`" for t in dos.protagonist.trait_tags)]
+                if dos.protagonist.trait_tags
+                else []
+            ),
             "- **男主侧雷点**："
             + ("；".join(dos.protagonist.red_flags) if dos.protagonist.red_flags else "未见明显送女/龟男雷点"),
             "- **男主侧爽点/加分项**："
             + ("；".join(dos.protagonist.strengths) if dos.protagonist.strengths else "暂无突出爽点记录"),
             "",
-            "### 3. 主要女性角色逐人排雷档案",
+            "### 3. 主要女性角色逐人风评与排雷档案",
             "",
         ])
         if dos.heroines:
             for h in dos.heroines:
                 badge = excl_icon.get(h.exclusivity_rating, h.exclusivity_rating)
-                lines.append(f"#### {h.name}（{h.role_position}） — {badge}")
+                score_bit = f" ｜ 风评 `{h.reputation_score}/100`" if h.reputation_score is not None else ""
+                lines.append(f"#### {h.name}（{h.role_position}） — {badge}{score_bit}")
+                if h.trait_tags:
+                    lines.append("- **角色标签**：" + " / ".join(f"`{t}`" for t in h.trait_tags))
+                if h.reputation_summary:
+                    lines.append(f"- **角色风评评价**：{h.reputation_summary}")
                 lines.append(f"- **最终关系归宿**：{h.ending_relationship or '-'}")
                 if h.red_flags:
                     lines.append("- **雷点总结**：")
