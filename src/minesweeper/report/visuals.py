@@ -136,7 +136,11 @@ def classify_boundary_tier(hit: RuleHit) -> tuple[int, str]:
     2 = 非男主肢体触碰/身体暧昧/猥亵揩油（高危红线）
     1 = 被动走光/被非男主视觉看见（轻中度预警）
     """
-    blob = f"{hit.rule_id} {hit.spoiler_free_tag} {hit.detail_summary} {hit.evidence_quote}".lower()
+    blob = re.sub(
+        r"露出[^，。；！？\s]{0,12}?(?:表情|笑容|微笑|苦笑|冷笑|狞笑|坏笑|痴笑|笑意|神情|神色|眼神|目光|样子|模样|惊色|喜色|怒色|窘态|破绽|马脚|牙齿|虎牙|酒窝|羡慕|嫉妒|惊讶|惊恐|畏惧|失落|失望|害羞|羞涩|开心|高兴|厌恶|不屑|呆愣|茫然|困惑|尴尬|温柔|得意|慌张|警惕|杀意|敌意)",
+        "",
+        f"{hit.rule_id} {hit.spoiler_free_tag} {hit.detail_summary} {hit.evidence_quote}".lower(),
+    )
     tier3_kw = (
         "性行为",
         "性爱",
@@ -284,6 +288,8 @@ def is_pure_love_highlight_hit(hit: RuleHit) -> bool:
             "口头威胁",
             "恐吓未遂",
             "放狠话",
+            "路人口嗨",
+            "围观外貌",
         )
     ):
         return False

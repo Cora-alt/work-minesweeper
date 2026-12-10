@@ -381,9 +381,21 @@ _MC_ONLY_PRIVATE_KW: tuple[str, ...] = (
 )
 
 
+_FACIAL_EXPRESSION_LUCHU_RE = re.compile(
+    r"露出[^，。；！？\s]{0,12}?(?:表情|笑容|微笑|苦笑|冷笑|狞笑|坏笑|痴笑|笑意|神情|神色|眼神|目光|样子|模样|惊色|喜色|怒色|窘态|破绽|马脚|牙齿|虎牙|酒窝|羡慕|嫉妒|惊讶|惊恐|畏惧|失落|失望|害羞|羞涩|开心|高兴|厌恶|不屑|呆愣|茫然|困惑|尴尬|温柔|得意|慌张|警惕|杀意|敌意)"
+)
+
+
+def _strip_facial_expression_luchu(text: str) -> str:
+    """移除“露出呆愣表情 / 露出笑容 / 露出坠入爱河的表情”等面部神情搭配，防止“露出”子串误触发身体裸露/公众露出红线。"""
+    return _FACIAL_EXPRESSION_LUCHU_RE.sub("", text)
+
+
 def _detect_public_exhibition_mode(fact: AtomicFact) -> str:
     """识别女主公众露出红线：返回 'livestream'（公开直播/福利姬）、'crowd'（上课时/当着全班大伙面公开性行为或露出）或 ''。"""
-    body_text = f"{fact.action_or_attitude} {fact.event_outcome} {fact.evidence_quote}".strip()
+    body_text = _strip_facial_expression_luchu(
+        f"{fact.action_or_attitude} {fact.event_outcome} {fact.evidence_quote}".strip()
+    )
     if not body_text:
         return ""
     has_lewd_act = any(k in body_text for k in _PUBLIC_EXHIBITION_ACTION_KW)
@@ -471,6 +483,15 @@ _NON_MC_GENITAL_APPROACH_RE = re.compile(
     r"(嘴唇|唇|脸|手|口|舌).{0,10}(靠近|贴近|凑近|贴上|对着|逼近).{0,6}(肉棒|阴茎|鸡鸡|生殖器|下体|胯间)"
 )
 
+_NEGATED_SEDUCTION_RE = re.compile(
+    r"(?:并无|毫无|绝无|没有|未有|并非|不是|并未|无任何|不存在|绝非|无)(?:刻意|主动|任何)?(?:勾引|诱惑|调情|挑逗|色诱)(?:意图|动机|行为|之意|心思|意思)?"
+)
+
+
+def _strip_negated_seduction_phrases(text: str) -> str:
+    """移除“并无勾引意图 / 并非调情 / 无诱惑动机”等否定短语，防止否定句命中“勾引/调情”子串而误判 S02。"""
+    return _NEGATED_SEDUCTION_RE.sub("", text)
+
 
 def _detect_non_mc_seduction_mode(
     fact: AtomicFact,
@@ -504,11 +525,12 @@ def _detect_non_mc_seduction_mode(
         and any(h in full_blob for h in ("靠近", "撅起嘴", "口交", "看着", "盯着", "拍照"))
     ):
         return "genital_honeytrap"
-    # 2. 女主对非男主男性调情式诱惑 / 美人计 / 色诱（排除女主冷拒对方挑逗或仅反派单方面色诱）
-    if any(k in full_blob for k in _NON_MC_FLIRT_SEDUCTION_EXPLICIT_KW):
-        if not any(rj in full_blob for rj in ("拒绝色诱", "识破色诱", "未受动摇", "敌方单方面色诱")):
+    # 2. 女主对非男主男性调情式诱惑 / 美人计 / 色诱（先剔除“并无勾引意图/并非调情”等否定表达，排除女主冷拒或反派单方面色诱）
+    clean_full_blob = _strip_negated_seduction_phrases(full_blob)
+    if any(k in clean_full_blob for k in _NON_MC_FLIRT_SEDUCTION_EXPLICIT_KW):
+        if not any(rj in clean_full_blob for rj in ("拒绝色诱", "识破色诱", "未受动摇", "敌方单方面色诱")):
             return "flirt_seduction"
-    action_blob = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    action_blob = _strip_negated_seduction_phrases(f"{fact.action_or_attitude} {fact.event_outcome}".strip())
     if any(k in action_blob for k in ("调情", "挑逗", "勾引", "诱惑")) and not any(
         rj in action_blob
         for rj in (
@@ -525,7 +547,7 @@ def _detect_non_mc_seduction_mode(
             "敌方单方面",
         )
     ):
-        # 确认是女主主动施展调情/诱惑手段针对非男主（而非仅被搭讪）
+        # 确认是女主主动施展调情/诱惑手段针对非男主（而非仅被搭讪或无心举动）
         if any(
             act_k in action_blob
             for act_k in ("调情", "诱惑", "勾引", "媚眼", "挑逗", "套话", "套取情报", "拖延时间", "美人计", "假装顺从", "故意贴近", "故意靠近")
@@ -536,6 +558,330 @@ def _detect_non_mc_seduction_mode(
 
 def _has_non_mc_genital_honeytrap(fact: AtomicFact, target_is_empty: bool) -> bool:
     return bool(_detect_non_mc_seduction_mode(fact, target_is_empty))
+
+
+_WITNESSED_MC_NUDITY_OR_SEX_KW: tuple[str, ...] = (
+    "赤裸",
+    "裸体",
+    "裸露",
+    "半裸",
+    "全裸",
+    "脱衣",
+    "脱光",
+    "脱裤",
+    "衣衫不整",
+    "露胸",
+    "乳沟",
+    "内裤",
+    "内衣",
+    "文胸",
+    "走光",
+    "露出",
+    "掀裙",
+    "撩裙",
+    "性行为",
+    "性爱",
+    "性交",
+    "做爱",
+    "口交",
+    "手淫",
+    "自慰",
+    "骑乘",
+    "插入",
+    "射精",
+    "私处",
+    "下体",
+    "摸胸",
+    "揉胸",
+    "袭胸",
+    "舔胸",
+    "共浴",
+)
+
+_WITNESSED_MC_AFFECTION_KW: tuple[str, ...] = (
+    "接吻",
+    "亲吻",
+    "亲嘴",
+    "拥抱",
+    "亲脸",
+    "吻住",
+    "咬住男主",
+    "咬住我的下唇",
+    "亲密姿态",
+    "亲密动作",
+)
+
+_BYSTANDER_WALKIN_KW: tuple[str, ...] = (
+    "推门撞见",
+    "推门进来",
+    "推门看到",
+    "推门而入",
+    "撞见",
+    "撞破",
+    "目击两人接吻",
+    "目击两人亲吻",
+    "目击两人拥抱",
+    "目击后离开",
+    "看到两人接吻",
+    "呆愣，随后离开",
+    "意外撞见",
+)
+
+
+def _is_clothed_mc_kiss_witnessed(
+    fact: AtomicFact,
+    target_name: str,
+    target_is_empty: bool,
+    mc_set: set[str],
+) -> bool:
+    """识别「女主与男主衣着完整接吻/拥抱（无身体裸露、无性行为）被旁人意外推门撞见」的纯爱场景 → 放行安全。"""
+    if target_is_empty or fact.category not in ("intimacy_boundary", "visual_body_boundary"):
+        return False
+    action_out = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    full_text = _strip_facial_expression_luchu(f"{action_out} {fact.evidence_quote}".strip())
+    if not action_out:
+        return False
+    # 1. 绝不能存在任何身体裸露、走光、掀裙、摸胸或性行为！
+    if any(k in full_text for k in _WITNESSED_MC_NUDITY_OR_SEX_KW):
+        return False
+    # 2. 必须明确是女主与男主本人接吻/拥抱，且旁观者仅意外推门撞见/目击
+    mc_targets = [m for m in mc_set if len(m) >= 2]
+    involves_mc_affection = any(
+        f"{prep}{mc}" in action_out for prep in ("与", "和", "跟", "同") for mc in mc_targets
+    ) or any(m in action_out for m in ("与男主", "和男主", "咬住男主", "被男主抱"))
+    if not involves_mc_affection:
+        return False
+    if not any(k in action_out for k in _WITNESSED_MC_AFFECTION_KW):
+        return False
+    if not any(w in action_out for w in _BYSTANDER_WALKIN_KW):
+        return False
+    # 3. 严禁女主与该非男主对象之间存在直接亲吻/触碰/抱搂
+    t_clean = _strip_paren_gloss(target_name)
+    if t_clean and len(t_clean) >= 2:
+        if any(
+            pat in action_out
+            for pat in (
+                f"与{t_clean}接吻",
+                f"和{t_clean}接吻",
+                f"与{t_clean}亲吻",
+                f"和{t_clean}亲吻",
+                f"被{t_clean}吻",
+                f"被{t_clean}亲",
+                f"被{t_clean}抱",
+                f"被{t_clean}摸",
+                f"亲吻{t_clean}",
+                f"抱住{t_clean}",
+            )
+        ):
+            return False
+    return True
+
+
+_HARMLESS_COURTESY_EXPOSURE_OR_TOUCH_KW: tuple[str, ...] = (
+    "走光",
+    "内裤",
+    "胖次",
+    "露胸",
+    "看胸",
+    "乳沟",
+    "胸部",
+    "乳房",
+    "欧派",
+    "裸露",
+    "裸体",
+    "赤裸",
+    "半裸",
+    "脱衣",
+    "脱光",
+    "脱裤",
+    "掀裙",
+    "撩裙",
+    "裙底",
+    "偷窥",
+    "偷拍",
+    "揩油",
+    "摸胸",
+    "揉胸",
+    "袭胸",
+    "摸臀",
+    "摸大腿",
+    "衣衫不整",
+    "内衣",
+    "文胸",
+    "私处",
+    "下体",
+    "肉棒",
+    "阴茎",
+    "性行为",
+    "性爱",
+    "性交",
+    "做爱",
+    "口交",
+    "手淫",
+    "自慰",
+    "骑乘",
+    "强吻",
+    "接吻",
+    "亲吻",
+    "拥抱",
+    "搂腰",
+    "牵手",
+    "抚摸",
+    "贴靠",
+    "共浴",
+    "侍奉",
+    "留宿",
+    "开房",
+    "猥亵",
+    "凌辱",
+    "绑架",
+    "电车",
+    "泳装",
+    "比基尼",
+)
+
+
+def _is_harmless_unintentional_courtesy(fact: AtomicFact) -> bool:
+    """识别女主完全无勾引意图、零身体暴露、零肢体接触的纯日常礼貌举动（如帮同学捡笔递回，对方单方面心动）→ 放行不判雷。"""
+    if fact.category not in ("visual_body_boundary", "intimacy_boundary", "candidate_entanglement"):
+        return False
+    if fact.is_no_penetration_borderline:
+        return False
+    action_out = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    full_text = f"{action_out} {fact.evidence_quote}".strip()
+    if not action_out:
+        return False
+    has_zero_contact = any(
+        nc in action_out
+        for nc in (
+            "无实质身体接触",
+            "无身体接触",
+            "无实质肢体接触",
+            "无肢体接触",
+            "没有身体接触",
+            "未发生身体接触",
+            "未发生肢体接触",
+        )
+    )
+    if not has_zero_contact:
+        return False
+    has_unintentional_courtesy = any(
+        k in action_out
+        for k in (
+            "并无勾引意图",
+            "无勾引意图",
+            "并无诱惑意图",
+            "无诱惑意图",
+            "无暧昧意图",
+            "并非调情",
+            "递笔",
+            "仅递笔",
+            "捡起滚到脚边的笔",
+            "捡笔",
+            "普通递物",
+            "礼貌微笑",
+            "日常寒暄",
+        )
+    )
+    if not has_unintentional_courtesy:
+        return False
+    stripped_full = _strip_negated_sexual_phrases(full_text)
+    if any(k in stripped_full for k in _HARMLESS_COURTESY_EXPOSURE_OR_TOUCH_KW):
+        return False
+    clean_sed = _strip_negated_seduction_phrases(action_out)
+    if any(
+        flirt in clean_sed
+        for flirt in ("主动勾引", "刻意调情", "抛媚眼", "约会", "独处", "暧昧关系", "私聊", "交换联系方式", "美人计", "色诱")
+    ):
+        return False
+    return True
+
+
+_PASSERBY_APPEARANCE_CHATTER_KW: tuple[str, ...] = (
+    "评价外貌",
+    "评头论足",
+    "窃窃私语",
+    "视觉围观",
+    "言语意淫",
+    "言语调侃",
+    "口嗨",
+    "打量外貌",
+    "视线集中",
+    "快看那脸蛋",
+    "议论外貌",
+    "议论长相",
+    "吹口哨",
+)
+
+_A01_REAL_EXPOSURE_OR_TOUCH_KW: tuple[str, ...] = (
+    "走光",
+    "内裤",
+    "胖次",
+    "看胸",
+    "露胸",
+    "盯胸",
+    "乳沟",
+    "胸部",
+    "乳房",
+    "欧派",
+    "裸露",
+    "裸体",
+    "赤裸",
+    "半裸",
+    "脱衣",
+    "脱光",
+    "脱裤",
+    "掀裙",
+    "撩裙",
+    "裙底",
+    "偷窥",
+    "偷拍",
+    "衣衫不整",
+    "内衣",
+    "文胸",
+    "私处",
+    "下体",
+    "大腿",
+    "屁股",
+    "臀部",
+    "泳装",
+    "比基尼",
+    "换衣",
+    "洗澡",
+    "共浴",
+    "揩油",
+    "袭胸",
+    "摸胸",
+    "揉胸",
+    "摸臀",
+    "触碰",
+    "抚摸",
+    "搂腰",
+    "拥抱",
+    "强吻",
+    "猥亵",
+    "舔",
+)
+
+
+def _is_passerby_appearance_chatter(fact: AtomicFact) -> bool:
+    """识别路人/旁观者仅围观外貌、口嗨、窃窃私语（零身体走光、零私密部位窥视、零肢体接触）→ 从 A01 降一档至 B 级观察。"""
+    if fact.category != "visual_body_boundary" or fact.is_no_penetration_borderline:
+        return False
+    action_out = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+    full_text = f"{action_out} {fact.evidence_quote}".strip()
+    if not action_out:
+        return False
+    if not any(k in action_out for k in _PASSERBY_APPEARANCE_CHATTER_KW):
+        return False
+    cleaned = re.sub(
+        r"(?:无|未|没有|并未)(?:实质|实际|发生|任何)?(?:肢体接触|身体接触|身体触碰|走光|偷窥|进一步越界|越界)",
+        "",
+        full_text,
+    )
+    if any(k in cleaned for k in _A01_REAL_EXPOSURE_OR_TOUCH_KW):
+        return False
+    return True
 
 
 _EMPTY_ENTITY_MARKERS: frozenset[str] = frozenset(
@@ -1209,6 +1555,16 @@ class RuleJudge:
             if not any(m in action for m in other_male_markers):
                 return None
 
+        # 0C-2. 女主与男主衣着完整接吻/拥抱（无身体裸露、无性行为）被旁人意外推门撞见 → 纯爱安全，直接放行！
+        if not is_public_exhibition and _is_clothed_mc_kiss_witnessed(
+            fact, target_name, target_is_empty, mc_set
+        ):
+            return None
+
+        # 0C-3. 女主完全无勾引意图、零身体暴露、零肢体接触的日常礼貌举动（如帮同学捡笔递回，仅对方单方面心动）→ 放行不判雷！
+        if not is_public_exhibition and _is_harmless_unintentional_courtesy(fact):
+            return None
+
         target_is_female = (not target_is_empty) and _is_female_perpetrator_or_partner(
             fact, target_name, self._is_female_entity(target_name, ledger)
         )
@@ -1347,6 +1703,7 @@ class RuleJudge:
             or (fact.is_no_penetration_borderline and not is_verbal_threat_only)
         )
         has_clean_counter = any(k in combined_text for k in _CLEAN_COUNTER_MARKERS)
+        is_passerby_chatter = (not is_public_exhibition) and _is_passerby_appearance_chatter(fact)
 
         # 2. 防误杀规则 A：纯配角暗黑背景（确认未进核心女主/候选后宫）→ 强制隔离 B01
         # 若当前预设在 S02/S09/A01 中明确将 side_female 纳入红线（如占有欲预设抓女配身体暧昧/兄控塞男友/配平），则尊重预设不降级！
@@ -1366,20 +1723,30 @@ class RuleJudge:
             rule_id = "B01_SIDE_CHAR_DARK_PAST"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
             extra_notes.append("已按跨卷账本隔离为纯配角背景，不触发整书 S 级误杀。")
-        # 3. 防误杀规则 B：单方面搭讪/要挟反杀、憋屈未反杀口头挑衅、或奇幻反派纯口头恐吓未遂（零实质身体越界、零屈服）→ B02
-        elif fact.category == "harass_countered" or (
-            fact.category in ("coercion_humiliation", "abduction_harass")
-            and not has_real_violation
-            and (fact.mc_countered_cleanly or has_clean_counter or is_verbal_threat_only)
-        ) or (
-            fact.mc_countered_cleanly
-            and not has_real_violation
-            and fact.category == "visual_body_boundary"
+        # 3. 防误杀规则 B：单方面搭讪/要挟反杀、憋屈未反杀口头挑衅、奇幻反派口头恐吓未遂、或路人仅口嗨评价外貌（零走光零接触）→ B02
+        elif (
+            fact.category == "harass_countered"
+            or is_passerby_chatter
+            or (
+                fact.category in ("coercion_humiliation", "abduction_harass")
+                and not has_real_violation
+                and (fact.mc_countered_cleanly or has_clean_counter or is_verbal_threat_only)
+            )
+            or (
+                fact.mc_countered_cleanly
+                and not has_real_violation
+                and fact.category == "visual_body_boundary"
+            )
         ):
             rule_id = "B02_REJECTED_OR_COUNTERED_HARASS"
             sev, tag = self._lookup_rule_meta(rule_id, "B")
             is_uncountered_frustration = any(k in combined_text for k in _UNCOUNTERED_FRUSTRATION_MARKERS)
-            if is_uncountered_frustration:
+            if is_passerby_chatter:
+                tag = "路人口嗨 / 围观外貌（无走光无接触）"
+                extra_notes.append(
+                    "仅路人/旁观者围观外貌、窃窃私语或口嗨议论，未发生身体走光、私密部位窥视或实质肢体接触，已从 A 级被动走光降一档至 B 级观察（不计雷达风险与纯爱扣分）。"
+                )
+            elif is_uncountered_frustration:
                 tag = "口头羞辱 / 憋屈桥段（无身体越界·未当场反杀）"
                 extra_notes.append(
                     "仅言语挑衅/口头羞辱，未发生实质身体越界；但主角/女主未当场反杀打脸，属于剧情憋屈点，不标为「零憋屈反杀」。"
@@ -1395,24 +1762,97 @@ class RuleJudge:
                 )
         # 4. 精准保护规则 C：误认匿名网友/马甲（若实际对象是男主本人 → 明确标注绝非接盘、仅提示初期非男主不可）
         elif fact.category == "misidentified_chat":
-            action_l = fact.action_or_attitude
-            # 过滤被 AI 顺手塞进 A04 但实际并无“误认陌生人”的纯男主互动（如便利店核对、已知对象是男主的正常调情）
+            combined_m = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+            # 过滤被 AI 顺手塞进 A04 但实际并无“身份误认”的已知男主正常情侣互动
             explicit_non_mine = any(
-                k in action_l for k in ("非雷点", "放行", "正常互动", "对象并非陌生网友", "并非陌生网友")
+                k in combined_m
+                for k in (
+                    "非雷点",
+                    "放行",
+                    "非越界",
+                    "无越界",
+                    "正常互动",
+                    "正常亲密互动",
+                    "正常情侣亲密互动",
+                    "纯爱正常发糖",
+                    "对象并非陌生网友",
+                    "并非陌生网友",
+                    "非第三者越界",
+                    "非女主对非男主越界",
+                    "对象明确是男主本人",
+                    "属女主×男主",
+                    "属对男主本人的",
+                    "属男女主之间",
+                    "无第三者介入",
+                )
             )
-            has_misid_signal = any(
-                k in action_l for k in ("误以为", "不知", "未意识", "误认", "未察觉", "并不知情", "匿名", "网友")
+            cleaned_m = re.sub(
+                r"误以为(?:要|会|是男主|男主|对方是男主|自己要)[^，。；！？]{0,8}",
+                "",
+                combined_m,
+            )
+            has_identity_misid = any(
+                k in cleaned_m
+                for k in (
+                    "误以为",
+                    "误认",
+                    "不知情",
+                    "不知对方",
+                    "不知道对方",
+                    "不知是男主",
+                    "不知道是男主",
+                    "不知管理员",
+                    "并不知管理员",
+                    "并不知情",
+                    "未察觉",
+                    "未意识",
+                    "初期不知",
+                    "匿名网友",
+                    "匿名管理员",
+                    "匿名寄送",
+                    "匿名对象",
+                    "匿名身份",
+                    "匿名论坛",
+                    "匿名私聊",
+                    "匿名私信",
+                    "陌生网友",
+                    "陌生威胁者",
+                    "跨卷男主马甲核验",
+                )
             )
             thought_was_mc = any(
-                f"误以为对方是{mc}" in action_l for mc in mc_set if len(mc) >= 2
+                f"误以为对方是{mc}" in combined_m for mc in mc_set if len(mc) >= 2
             )
-            if thought_was_mc or (explicit_non_mine and not (has_misid_signal and "误以为" in action_l)):
+            if thought_was_mc or not has_identity_misid or (
+                explicit_non_mine
+                and not any(
+                    strong in cleaned_m
+                    for strong in (
+                        "误以为",
+                        "误认",
+                        "初期不知",
+                        "不知对方",
+                        "不知是男主",
+                        "不知管理员",
+                        "并不知管理员",
+                        "并不知情",
+                        "未意识",
+                        "匿名网友",
+                        "匿名管理员",
+                        "匿名论坛",
+                        "匿名私聊",
+                        "匿名私信",
+                        "陌生网友",
+                        "跨卷男主马甲核验",
+                    )
+                )
+            ):
                 return None
 
             rule_id = "A04_MISIDENTIFIED_LEWD_CHAT"
             sev, tag = self._lookup_rule_meta(rule_id, "A")
             if fact.actual_target_is_mc or any(
-                k in action_l for k in ("实为男主", "实际对象是男主", "实际对象为男主", "实际操控者为男主", "实际寄件人为男主", "实际是男主")
+                k in combined_m for k in ("实为男主", "实际对象是男主", "实际对象为男主", "实际操控者为男主", "实际寄件人为男主", "实际是男主")
             ):
                 tag = "误认匿名对象（实为男主·非接盘，仅初期非男主不可预警）"
                 extra_notes.append(

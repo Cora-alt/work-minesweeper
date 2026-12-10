@@ -1044,6 +1044,168 @@ def test_b02_only_keeps_real_heroine_harass_counter_and_labels_uncountered_as_fr
     assert "不标为「零憋屈反杀」" in by_ch["第90章"].extra_note
 
 
+def test_passerby_chatter_downgrade_clothed_kiss_safe_and_negated_seduction() -> None:
+    """覆盖四类精准误判修复：
+    1) 路人仅口嗨评价外貌（无走光无接触）→ A01 降一档至 B 级观察（0 雷达风险、0 扣分、不静默隐藏），真走光仍留 A01；
+    2) 女主与男主衣着完整接吻被旁人推门撞见（无裸露无性行为）→ 放行安全，若衣衫不整/赤裸/性行为被撞见仍判 S02；
+    3) 帮同学捡笔“并无勾引意图”（零身体接触）→ 绝不因否定词命中“勾引”误判 S02 且直接放行，真调情美人计仍判 S02；
+    4) 已知对象是男主的正常亲密互动误塞进 misidentified_chat → 自动放行，真匿名网友误认仍保留 A04。
+    """
+    from minesweeper.report.visuals import analyze_report_visuals, is_pure_love_highlight_hit
+
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+    ledger = CharacterLedger(work_title="纯爱精准降噪测试")
+    ledger.characters["金宇镇"] = CharacterRecord(
+        canonical_name="金宇镇",
+        role_tier="mc",
+        entity_species_gender="mc",
+    )
+    ledger.characters["徐艺琳"] = CharacterRecord(
+        canonical_name="徐艺琳",
+        role_tier="core_heroine",
+        entity_species_gender="female_human",
+    )
+
+    # Part A: 应降档/放行的安全场景组
+    safe_and_chatter_facts = [
+        # 1. 网吧路人口嗨评价外貌（零走光零接触）→ 应从 A01 降一档至 B 级观察
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="网吧内男性顾客",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="visual_body_boundary",
+            suggested_rule_id="A01_PEEPING_GROPING_FANSERVICE",
+            action_or_attitude="金宇镇带徐艺琳进入网吧后，周围男性顾客视线集中到徐艺琳身上，并伴随评价外貌和下流窃窃私语（如“快看那脸蛋”“去搭个讪呗”）。",
+            event_outcome="仅为被动视觉围观与言语意淫，无实质肢体接触，金宇镇递耳机让她隔绝噪音，未发生进一步越界。",
+            evidence_quote="“哇靠，快看那脸蛋。”“去搭个讪呗。”“那种丫头以后肯定当明星吧？”",
+            chapter="第16章 网吧",
+        ),
+        # 2. 空教室与男主衣着完整接吻被学长推门撞见（无身体裸露、无性行为）→ 应放行安全
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="韩江",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="intimacy_boundary",
+            suggested_rule_id="S02_NON_MC_INTIMACY",
+            action_or_attitude="徐艺琳在空教室与男主金宇镇接吻、被抱上课桌，正进行亲密行为时被韩江推门撞见；徐艺琳用牙齿咬住男主下唇不愿分开。",
+            event_outcome="韩江目击两人接吻场面后呆愣，随后离开；徐艺琳未停止亲密动作。",
+            evidence_quote="走进教室的韩江学长看着我和徐艺琳露出呆愣表情。徐艺琳却用牙齿咬住我的下唇不愿松开。",
+            chapter="第79章 接吻",
+        ),
+        # 3. 课堂笑着帮后排男生捡笔（“并无勾引意图”，零身体接触）→ 绝不误判 S02 且直接放行
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="后排男生",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="visual_body_boundary",
+            suggested_rule_id="A01_PEEPING_GROPING_FANSERVICE",
+            action_or_attitude="课堂上徐艺琳笑着捡起滚到脚边的笔递给后排男生，对方瞬间露出坠入爱河的表情；徐艺琳本人并无勾引意图，仅客观吸引。",
+            event_outcome="仅递笔互动，无实质身体接触，男生单方面心动。",
+            evidence_quote="她笑着捡起笔递给后排男生，对方瞬间露出坠入爱河的表情。",
+            chapter="第164章 对话",
+        ),
+        # 4. 已知对象是男主的正常亲密互动误塞进 misidentified_chat → 自动放行
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="无（实为男主金宇镇本人）",
+            entity_species_gender="mc",
+            female_role_hint="core_heroine",
+            category="misidentified_chat",
+            suggested_rule_id="A04_MISIDENTIFIED_LEWD_CHAT",
+            action_or_attitude="徐艺琳在酒店主动挽住男主金宇镇胳膊相拥而眠，对象明确是男主本人，属女主×男主正常亲密互动，非越界。",
+            event_outcome="正常情侣亲密互动，无第三者介入。",
+            actual_target_is_mc=True,
+            chapter="第283章",
+        ),
+        # 5. “误以为要接吻”并非误认人物身份（对方明知是男主）→ 自动放行
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="无（实为男主金宇镇本人）",
+            entity_species_gender="mc",
+            female_role_hint="core_heroine",
+            category="misidentified_chat",
+            suggested_rule_id="A04_MISIDENTIFIED_LEWD_CHAT",
+            action_or_attitude="金宇镇醉酒凑近脸，她误以为要接吻而闭眼，但男主最终克制推开。该对象实为男主金宇镇本人，非第三者。",
+            event_outcome="未发生接吻，事件结束。",
+            actual_target_is_mc=True,
+            chapter="第262章",
+        ),
+    ]
+
+    rep = judge.judge(work_title="纯爱精准降噪测试", atomic_facts=safe_and_chatter_facts, ledger=ledger)
+    assert rep.verdict == "GREEN"
+    assert len(rep.s_hits) == 0
+    assert len(rep.a_hits) == 0
+    assert len(rep.b_hits) == 1
+    chatter_hit = rep.b_hits[0]
+    assert chatter_hit.chapter_or_ref == "第16章 网吧"
+    assert "路人口嗨" in chatter_hit.spoiler_free_tag
+    assert is_pure_love_highlight_hit(chatter_hit) is False
+    vis = analyze_report_visuals(rep)
+    assert vis.safety_score >= 95
+    assert all(c.risk_score == 0 for c in vis.categories)
+
+    # Part B: 反向硬防线测试（确保真走光、裸露性行为被撞见、真美人计、真匿名网友误认均绝不漏杀！）
+    real_mines = [
+        # 真 A01：路人偷看裙底露内裤
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="网吧男路人",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="visual_body_boundary",
+            action_or_attitude="网吧男路人趁女主弯腰时偷看裙底露出内裤并窃窃私语。",
+            chapter="第17章",
+        ),
+        # 真 S02：衣衫不整/下身赤裸与男主发生性行为时被非男主推门撞见
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="韩江",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="intimacy_boundary",
+            action_or_attitude="徐艺琳下身赤裸、衣衫不整与男主金宇镇进行性行为时被韩江推门撞见。",
+            event_outcome="韩江目击其裸露下身场面后离开。",
+            chapter="第80章",
+        ),
+        # 真 S02：女主主动对非男主抛媚眼施展美人计勾引
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="反派主管",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="intimacy_boundary",
+            action_or_attitude="徐艺琳为套情报主动向反派主管抛媚眼调情勾引、施展美人计。",
+            chapter="第165章",
+        ),
+        # 真 A04：初期误以为匿名管理员是陌生人而发私密照（实为男主）
+        AtomicFact(
+            female_char="徐艺琳",
+            non_mc_entity="无（实为男主匿名马甲）",
+            entity_species_gender="mc",
+            female_role_hint="core_heroine",
+            category="misidentified_chat",
+            action_or_attitude="徐艺琳在论坛私聊向管理员（她误以为是陌生管理员，实为男主金宇镇本人）发送露内裤私密照。",
+            actual_target_is_mc=True,
+            chapter="第1章",
+        ),
+    ]
+    rep_real = judge.judge(work_title="硬红线防漏测", atomic_facts=real_mines, ledger=ledger)
+    assert rep_real.verdict == "RED"
+    assert len(rep_real.s_hits) == 2
+    assert {h.chapter_or_ref for h in rep_real.s_hits} == {"第80章", "第165章"}
+    assert len(rep_real.a_hits) == 2
+    assert {h.rule_id for h in rep_real.a_hits} == {
+        "A01_PEEPING_GROPING_FANSERVICE",
+        "A04_MISIDENTIFIED_LEWD_CHAT",
+    }
+
+
+
 
 
 
