@@ -275,3 +275,66 @@ def test_orchestrator_pure_web_mode_cache_isolation_by_media_and_author(tmp_path
         assert llm.calls > calls_after_first
     finally:
         orch_mod.Track2WebAuditor = orig_cls  # type: ignore[misc]
+
+
+def test_trad_simp_expansion_pirate_filter_and_takeover_s07_tagging() -> None:
+    """验证繁简双写自动补全、盗版/失效跳转过滤、以及女主前期非男主性史自动归入 S07 并标明「接盘」。"""
+    from minesweeper.engine.judge import RuleJudge
+    from minesweeper.track2_web.decoder import is_low_value_pirate_or_broken_url
+    from minesweeper.track2_web.queries import to_simplified_title, to_traditional_title
+
+    # 1. 繁简自动互转与检索矩阵补全
+    assert to_simplified_title("社團學姊") == "社团学姐"
+    assert to_traditional_title("社团学姐") == "社團學姊"
+    qs = build_web_search_queries(work_title="社團學姊", media_type="manga", deep_mode=True)
+    q_texts = [q.query for q in qs]
+    assert any("社团学姐" in q and "避雷" in q for q in q_texts)
+    assert any("社团学姐" in q and "接盘" in q for q in q_texts)
+    assert any("社团学姐" in q and "简介" in q for q in q_texts)
+
+    # 2. 失效相对路径与盗版看图站过滤
+    assert is_low_value_pirate_or_broken_url("/go/v1/Ab4jF3lo", "社團學姊") is True
+    assert is_low_value_pirate_or_broken_url("https://hcomic.postions.app/qrq-1", "社團學姊") is True
+    assert is_low_value_pirate_or_broken_url("https://example.com/1", "社團學姊 - 污污漫畫") is True
+    assert is_low_value_pirate_or_broken_url("https://www.pttweb.cc/bbs/AC_In/M.123", "Re: 韓漫 社團學姊") is False
+    assert detect_community_name("https://www.pttweb.cc/bbs/AC_In/M.123") == "PTT"
+    assert detect_community_name("https://game.udn.com/game/story/122089/12345") == "UDN游戏角落"
+
+    # 3. 女主前期为了巩固地位跟男社员做菜（即便后期换编辑转纯爱/开 IF 线但前期未改）→ 强制归入 S07 并标明「接盘」；
+    #    同时纯 IF 线无配平在后宫预设下降为 A05！
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+    web_res = WebAuditResult(
+        work_title="社團學姊",
+        raw_snippet_count=15,
+        findings=[
+            WebEvidenceItem(
+                rule_id="S01_NTR_CHEATING",
+                severity="S",
+                spoiler_free_tag="多线成人关系，非单一排他",
+                decoded_summary="PTT 摘要明确提到社长‘为了巩固自身在社团的地位而跟男社员做菜’（前期设定未改），属于女角与非男主男性的过往性关系背景。",
+                raw_slang_excerpt="社长会为了巩固自身在社团的地位而跟男社员做菜",
+                media_scope="漫画正篇",
+                source_communities=["PTT"],
+                involved_characters=["社长"],
+                verification_status="verified",
+            ),
+            WebEvidenceItem(
+                rule_id="S09_BAIT_BOYFRIEND_OR_END_PAIRING",
+                severity="S",
+                spoiler_free_tag="结局非全员后宫，走 IF 线",
+                decoded_summary="215 话完结后正篇为教授线，其余女角以 IF 线各自收束，未见把败犬硬塞给路人男配平的实锤。",
+                media_scope="漫画结局",
+                source_communities=["NGA"],
+                verification_status="verified",
+            ),
+        ],
+    )
+    rep = judge.judge(work_title="社團學姊", media_type="manga", web_result=web_res)
+    assert rep.verdict == "RED"
+    assert len(rep.s_hits) == 1
+    assert rep.s_hits[0].rule_id == "S07_PROMISCUOUS_PAST_TAKEOVER"
+    assert "接盘" in rep.s_hits[0].spoiler_free_tag
+    assert len(rep.a_hits) == 1
+    assert rep.a_hits[0].rule_id == "A05_LATE_POLARIZATION_RISK"
+

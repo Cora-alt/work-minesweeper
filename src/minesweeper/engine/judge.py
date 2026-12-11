@@ -1206,6 +1206,50 @@ def _has_heroine_non_mc_sex(text: str, non_mc_entity: str = "") -> bool:
     return has_non_mc
 
 
+_TAKEOVER_PAST_CONTEXT_KW: tuple[str, ...] = (
+    "过往性关系",
+    "前期",
+    "早期",
+    "过往",
+    "曾经",
+    "过去",
+    "为了巩固",
+    "巩固自身",
+    "男社员",
+    "随便和",
+    "随便跟",
+    "乱搞",
+    "心机设定",
+    "洗白",
+    "换编辑",
+    "换编剧",
+    "转纯爱",
+    "纯爱",
+    "未改",
+    "未删改",
+    "if线",
+    "IF线",
+    "非处",
+    "援交",
+    "神待",
+    "混乱情史",
+    "接盘",
+    "性关系背景",
+)
+
+
+def _is_takeover_or_promiscuous_past(text: str, non_mc_entity: str = "") -> bool:
+    """识别『女主前期/过往与非男主男性有实质性关系（含后期换编辑转纯爱/开 IF 线但前期剧情未改）』的接盘/非处红线。"""
+    if not text:
+        return False
+    cleaned = text.replace("绝非男主接盘", "").replace("绝非接盘", "").replace("非接盘", "")
+    if _has_heroine_non_mc_sex(cleaned, non_mc_entity) and any(k in cleaned for k in _TAKEOVER_PAST_CONTEXT_KW):
+        return True
+    if any(k in cleaned for k in ("与非男主男性的过往性关系", "跟男社员做菜", "和男社员做", "非处接盘", "前期非处")):
+        return True
+    return False
+
+
 def _is_pure_mc_harem_non_monogamy(text: str, non_mc_entity: str = "") -> bool:
     """判断条目是否仅仅在批评『男主开后宫 / 不专一』（不含女主与非男主越界，也不含男主送女/龟男）。"""
     if not text:
@@ -2353,14 +2397,23 @@ class RuleJudge:
         return reconciled
 
     def _deduplicate_hits(self, hits: list[RuleHit]) -> list[RuleHit]:
-        """去重相邻块 Overlap 导致的重复取证。"""
+        """去重相邻块 Overlap 与联网同一女角重复归并至 S07 的重复取证。"""
         deduped: list[RuleHit] = []
         seen: set[tuple[str, str, str, str]] = set()
+        seen_web_s07_by_char: dict[str, int] = {}
         for h in hits:
+            fc = h.female_char.strip()
+            if h.source_track == "track2_web" and h.rule_id == "S07_PROMISCUOUS_PAST_TAKEOVER" and fc:
+                if fc in seen_web_s07_by_char:
+                    existing = deduped[seen_web_s07_by_char[fc]]
+                    merged_urls = list(dict.fromkeys([*existing.source_urls, *h.source_urls]))
+                    existing.source_urls = merged_urls
+                    continue
+                seen_web_s07_by_char[fc] = len(deduped)
             key = (
                 h.rule_id,
                 h.source_track,
-                h.female_char.strip(),
+                fc,
                 (h.evidence_quote[:24] or h.detail_summary[:24]).strip(),
             )
             if key in seen:
@@ -2467,8 +2520,23 @@ class RuleJudge:
                 sev, default_tag = self._lookup_rule_meta(rid, f.severity)
                 tag = f.spoiler_free_tag or default_tag
                 note = "近期口碑反转实锤（高权重覆盖早期好评）。" if f.is_recent_reversal else ""
-                # 2. 铁锤底线：实锤风评明确涉及「女主与非男主男性发生实质性行为/做菜/开房/肉体关系」→ 无条件升格 S 级！
-                if sev != "S" and _has_heroine_non_mc_sex(web_blob):
+                # 2. 铁锤底线：实锤风评明确涉及「女主前期/过往与非男主实质性关系 / 接盘 / 非处」→ 强制标明「接盘」并归入 S07！
+                if _is_takeover_or_promiscuous_past(web_blob):
+                    is_post_dating_ntr = any(
+                        k in web_blob for k in ("婚内出轨", "戴绿帽", "夫前目犯", "背着男主偷情", "背着男主出轨")
+                    )
+                    if not is_post_dating_ntr and "S07_PROMISCUOUS_PAST_TAKEOVER" in self.rules_map:
+                        rid = "S07_PROMISCUOUS_PAST_TAKEOVER"
+                    sev, default_tag = self._lookup_rule_meta(rid, "S")
+                    if any(v in tag for v in ("多线成人关系", "非单一排他", "非纯爱", "多角关系")):
+                        tag = "非处 / 接盘（女主前期与非男主性史未改）"
+                    elif "接盘" not in tag:
+                        tag = f"{tag}（含接盘 / 非处）"
+                    note = (
+                        note
+                        + " 触发 S07 接盘红线：主要女主前期/过往与非男主存在实质性关系（即便后期换编辑转纯爱或走 IF 线，前期剧情未改仍属接盘雷点）。"
+                    ).strip()
+                elif sev != "S" and _has_heroine_non_mc_sex(web_blob):
                     rid = "S02_NON_MC_INTIMACY"
                     sev, default_tag = self._lookup_rule_meta(rid, "S")
                     tag = f.spoiler_free_tag or default_tag

@@ -10,6 +10,7 @@ import httpx
 
 from minesweeper.config import AppSettings
 from minesweeper.models import WebSearchSnippet
+from minesweeper.track2_web.decoder import is_low_value_pirate_or_broken_url
 from minesweeper.track2_web.queries import SearchQuerySpec
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,8 @@ class DDGSSearchBackend(BaseSearchBackend):
             url = str(row.get("href") or row.get("url") or "").strip()
             body = str(row.get("body") or row.get("snippet") or "").strip()
             if not (title or body):
+                continue
+            if is_low_value_pirate_or_broken_url(url, title):
                 continue
             snippets.append(
                 WebSearchSnippet(

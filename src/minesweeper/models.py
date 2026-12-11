@@ -244,6 +244,10 @@ class WebAuditResult(BaseModel):
     findings: list[WebEvidenceItem] = Field(default_factory=list)
     timeline_reversal_detected: bool = False
     spoiler_free_web_summary: str = ""
+    web_context_excerpts: list[str] = Field(
+        default_factory=list,
+        description="精选高信噪比社区长评与正文抓取摘录（供总评档案生成更完整的作品介绍与角色档案）",
+    )
 
 
 # ---------------------------------------------------------------------------
