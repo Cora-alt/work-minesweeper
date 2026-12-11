@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from minesweeper.report.visuals import (
     build_character_cards_data,
     build_character_gallery_html,
     build_cross_media_and_isolated_html,
+    build_hall_of_fame_header_html,
     build_hero_overview_html,
     build_history_leaderboard,
     build_leaderboard_card_html,
@@ -39,7 +41,12 @@ from minesweeper.report.visuals import (
 from minesweeper.storage.blacklist_repo import BlacklistRepository
 from minesweeper.storage.database import DatabaseManager
 from minesweeper.storage.tieba_importer import TiebaThreadImporter
-from minesweeper.track1_text.loader import infer_title_and_author
+from minesweeper.track1_text.loader import (
+    infer_series_title_and_author,
+    infer_title_and_author,
+    merge_volume_files_to_txt,
+    sort_volume_paths,
+)
 from minesweeper.user_settings import (
     UserAppConfig,
     list_rule_presets,
@@ -446,16 +453,35 @@ with tab_scan:
         )
 
         with col_l:
-            uploaded = st.file_uploader(
-                "直接拖入小说文件（支持 .txt / .epub，随时拖随时扫）",
+            uploaded_files = st.file_uploader(
+                "直接拖入单本或多卷分册小说（支持一次多选多个 .epub / .txt 自动按卷合并扫描）",
                 type=["txt", "epub"],
+                accept_multiple_files=True,
+                key="novel_multi_uploader",
             )
+            uploaded_list = list(uploaded_files or [])
+            auto_sort_volumes = True
+            if len(uploaded_list) >= 2:
+                auto_sort_volumes = st.checkbox(
+                    f"按文件名智能自然卷序合并（已选 {len(uploaded_list)} 卷：第1卷 → 第2卷 → 第10卷）",
+                    value=True,
+                    key="novel_auto_sort_volumes",
+                )
+                preview_paths = [Path(f.name) for f in uploaded_list]
+                ordered_preview = sort_volume_paths(preview_paths) if auto_sort_volumes else preview_paths
+                vol_lines = " → ".join(f"**{i}.** `{p.name}`" for i, p in enumerate(ordered_preview[:8], start=1))
+                if len(ordered_preview) > 8:
+                    vol_lines += f" … 等共 **{len(ordered_preview)}** 卷"
+                st.info(f"📚 多卷合订本模式已激活：{vol_lines}")
+
             sample_options = ["（不使用预设样本，直接上传文件）", *[p.name for p in local_samples]]
             selected_sample = st.selectbox("或者直接点选 data/samples/ 中已有的本地小说", sample_options)
 
             inferred_t, inferred_a = "", ""
-            if uploaded is not None:
-                inferred_t, inferred_a = infer_title_and_author(Path(uploaded.name))
+            if len(uploaded_list) == 1:
+                inferred_t, inferred_a = infer_title_and_author(Path(uploaded_list[0].name))
+            elif len(uploaded_list) >= 2:
+                inferred_t, inferred_a = infer_series_title_and_author([Path(f.name) for f in uploaded_list])
             elif selected_sample != sample_options[0]:
                 inferred_t, inferred_a = infer_title_and_author(samples_dir / selected_sample)
 
@@ -483,27 +509,54 @@ with tab_scan:
 
         if st.button("🚀 开始全文 + 风评双轨排雷", type="primary", use_container_width=True, key="btn_text_scan"):
             chosen_local_file: Path | None = None
-            if selected_sample != sample_options[0] and uploaded is None:
+            if selected_sample != sample_options[0] and not uploaded_list:
                 chosen_local_file = samples_dir / selected_sample
 
-            if uploaded is None and chosen_local_file is None and not title_input.strip():
-                st.error("请拖入一本小说、选择已有样本，或切回上方「名称+作者全网风评扫雷」模式！")
+            if not uploaded_list and chosen_local_file is None and not title_input.strip():
+                st.error("请拖入一本/多卷小说、选择已有样本，或切回上方「名称+作者全网风评扫雷」模式！")
             else:
                 status_box = st.empty()
                 pbar = st.progress(0.0)
                 orch = MinesweeperOrchestrator(settings)
 
-                tmp_path: Path | None = None
+                tmp_dir: Path | None = None
                 try:
                     scan_file = chosen_local_file
-                    if uploaded is not None:
-                        suffix = Path(uploaded.name).suffix
-                        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tf:
-                            tf.write(uploaded.getvalue())
-                            tmp_path = Path(tf.name)
-                        scan_file = tmp_path
+                    if len(uploaded_list) == 1:
+                        u_file = uploaded_list[0]
+                        tmp_dir = Path(tempfile.mkdtemp(prefix="minesweeper_vol_"))
+                        single_path = tmp_dir / Path(u_file.name).name
+                        single_path.write_bytes(u_file.getvalue())
+                        scan_file = single_path
+                    elif len(uploaded_list) >= 2:
+                        tmp_dir = Path(tempfile.mkdtemp(prefix="minesweeper_vols_"))
+                        saved_vols: list[Path] = []
+                        for idx_v, u_file in enumerate(uploaded_list, start=1):
+                            safe_name = Path(u_file.name).name or f"vol_{idx_v}.epub"
+                            dest = tmp_dir / safe_name
+                            if dest.exists():
+                                dest = tmp_dir / f"{dest.stem}_{idx_v}{dest.suffix}"
+                            dest.write_bytes(u_file.getvalue())
+                            saved_vols.append(dest)
+                        status_box.info(f"📚 正在按卷序解包并合并 {len(saved_vols)} 个分卷文件...")
+                        merged_txt = tmp_dir / "merged_volumes.txt"
+                        scan_file, merged_title, merged_author, ordered_names = merge_volume_files_to_txt(
+                            saved_vols,
+                            merged_txt,
+                            sort_volumes=auto_sort_volumes,
+                        )
+                        if not inferred_t:
+                            inferred_t = merged_title
+                        if not author_input.strip() and merged_author:
+                            inferred_a = merged_author
+                        status_box.info(
+                            f"✅ 已合并 {len(ordered_names)} 卷（{' → '.join(ordered_names[:4])}"
+                            + (f" 等共 {len(ordered_names)} 卷" if len(ordered_names) > 4 else "")
+                            + "），开始统一跨卷排雷..."
+                        )
 
                     final_title = title_input.strip() or inferred_t
+                    final_author = author_input.strip() or inferred_a
 
                     def _on_status(msg: str) -> None:
                         status_box.info(msg)
@@ -518,7 +571,7 @@ with tab_scan:
                     report, md_text, saved_path = orch.scan(
                         file_path=scan_file,
                         work_title=final_title or None,
-                        author_name=author_input.strip() or None,
+                        author_name=final_author or None,
                         media_type="novel",
                         enable_web=enable_web,
                         deep_web=False,
@@ -535,8 +588,8 @@ with tab_scan:
                         status_box.success(f"防剧透报告已保存并同步入纯爱排行榜：{saved_path.name}")
                     st.session_state["last_file_scan"] = {"report": report, "md_text": md_text}
                 finally:
-                    if tmp_path and tmp_path.exists():
-                        tmp_path.unlink(missing_ok=True)
+                    if tmp_dir and tmp_dir.exists():
+                        shutil.rmtree(tmp_dir, ignore_errors=True)
 
         last_file = st.session_state.get("last_file_scan")
         if last_file is not None:
@@ -634,14 +687,118 @@ with tab_reports:
             else:
                 _st_html(build_leaderboard_summary_html(lb_entries))
                 selected_rid = st.session_state.get("selected_history_report_id")
+                rescan_rid = st.session_state.get("rescan_history_report_id")
 
                 # 如果选中的记录已不在当前榜单中，重置选中态
                 valid_ids = {e.report_id for e in lb_entries}
                 if selected_rid not in valid_ids:
                     selected_rid = None
                     st.session_state["selected_history_report_id"] = None
+                if rescan_rid not in valid_ids:
+                    rescan_rid = None
+                    st.session_state["rescan_history_report_id"] = None
 
-                # 若已点击展开某部作品，置顶展示「返回榜单 / 深度联网补全」按钮与完整可视化详情
+                # 预设友好中文名映射（用于「换预设重扫」工作台）
+                preset_map = list_rule_presets()
+                preset_labels = {
+                    "possessive_exclusive": "🔥 占有欲纯爱排他（强抓非处/走光/双标/兄控配平）",
+                    "pure_love_1v1": "💎 纯爱 1v1 洁癖（男女主双向唯一·禁后宫）",
+                    "strict_harem": "🛡️ 严苛排他后宫（男主可开后宫·女主全员排他）",
+                    "light_anti_ntr": "🌿 轻度防 NTR（仅抓出轨/绿帽核心红线）",
+                }
+                preset_keys = list(preset_map.keys())
+
+                def _render_preset_rescan_panel(target_entry: object, key_tag: str) -> None:
+                    te = target_entry  # type: ignore[assignment]
+                    if not preset_keys:
+                        st.warning("未找到可用规则预设目录（config/presets/）。")
+                        return
+                    has_ledger = repo.load_latest_ledger_for_work(te.work_title) is not None
+                    with st.container(border=True):
+                        rp_hdr1, rp_hdr2 = st.columns([4.5, 0.9])
+                        with rp_hdr1:
+                            st.markdown(f"#### 🔄 换预设重扫：《{te.work_title}》")
+                            if has_ledger:
+                                st.caption(
+                                    "✅ 检测到本地已缓存本作完整正文取证账本：**「零成本秒级重裁」无需消耗任何 API Token，0.2 秒即可按新预设重新定级并入榜！**"
+                                )
+                            else:
+                                st.caption(
+                                    "💡 本作为联网风评/黑名单记录：可直接「⚡ 零成本换预设重裁（0 Token）」，或「🌐 换预设重新联网深搜」刷新全网最新情报与简介。"
+                                )
+                        with rp_hdr2:
+                            if st.button("✖️ 关闭", use_container_width=True, key=f"rp_close_{key_tag}_{te.report_id}"):
+                                st.session_state["rescan_history_report_id"] = None
+                                st.rerun()
+
+                        sel_p_col, btn_fast_col, btn_web_col = st.columns([2.2, 1.5, 1.5], vertical_alignment="bottom")
+                        with sel_p_col:
+                            chosen_preset_key = st.selectbox(
+                                "选择目标排雷预设",
+                                preset_keys,
+                                format_func=lambda k: preset_labels.get(k, f"⚙️ {k}"),
+                                key=f"rp_sel_{key_tag}_{te.report_id}",
+                            )
+                        chosen_preset_path = preset_map[chosen_preset_key]
+                        chosen_preset_lbl = preset_labels.get(chosen_preset_key, chosen_preset_key)
+
+                        with btn_fast_col:
+                            if st.button(
+                                "⚡ 零成本换预设重裁 (0 Token)",
+                                type="primary",
+                                use_container_width=True,
+                                key=f"rp_fast_{key_tag}_{te.report_id}",
+                            ):
+                                orch = MinesweeperOrchestrator(settings)
+                                with st.spinner(f"正在按「{chosen_preset_lbl}」原地重裁《{te.work_title}》..."):
+                                    _nrep, _nmd, new_id = orch.rescan_report_with_preset(
+                                        report_id=te.report_id,
+                                        preset_path=chosen_preset_path,
+                                        preset_label=chosen_preset_lbl,
+                                        full_web_rescan=False,
+                                        save_report=True,
+                                    )
+                                st.session_state["selected_history_report_id"] = new_id
+                                st.session_state["rescan_history_report_id"] = None
+                                st.session_state["lb_rescan_toast"] = (
+                                    f"✅ 已按「{chosen_preset_lbl}」零成本重裁《{te.work_title}》并刷新榜单！"
+                                )
+                                st.rerun()
+
+                        with btn_web_col:
+                            if st.button(
+                                "🌐 换预设重新联网深搜",
+                                use_container_width=True,
+                                key=f"rp_web_{key_tag}_{te.report_id}",
+                            ):
+                                orch = MinesweeperOrchestrator(settings)
+                                status_ph = st.empty()
+                                with st.spinner(f"正在按「{chosen_preset_lbl}」重新深度联网扫描《{te.work_title}》..."):
+                                    _nrep, _nmd, new_id = orch.rescan_report_with_preset(
+                                        report_id=te.report_id,
+                                        preset_path=chosen_preset_path,
+                                        preset_label=chosen_preset_lbl,
+                                        full_web_rescan=True,
+                                        save_report=True,
+                                        on_status=lambda m: status_ph.info(m),
+                                    )
+                                st.session_state["selected_history_report_id"] = new_id
+                                st.session_state["rescan_history_report_id"] = None
+                                st.session_state["lb_rescan_toast"] = (
+                                    f"✅ 已按「{chosen_preset_lbl}」重新联网深搜《{te.work_title}》并刷新榜单！"
+                                )
+                                st.rerun()
+
+                toast_msg = st.session_state.pop("lb_rescan_toast", None)
+                if toast_msg:
+                    st.success(toast_msg)
+
+                # 若用户点击了某张卡片上的「🔄 换预设」，置顶弹出换预设重扫工作台
+                if rescan_rid is not None and rescan_rid != selected_rid:
+                    rescan_target = next(e for e in lb_entries if e.report_id == rescan_rid)
+                    _render_preset_rescan_panel(rescan_target, key_tag="top")
+
+                # 若已点击展开某部作品，置顶展示「返回榜单 / 换预设重扫 / 深度联网补全」按钮与完整可视化详情
                 if selected_rid is not None:
                     picked_entry = next(e for e in lb_entries if e.report_id == selected_rid)
                     picked_rep = picked_entry.report
@@ -652,15 +809,24 @@ with tab_reports:
                         and "本地 SQLite 黑名单" in (picked_rep.scanned_scope_note or "")
                     )
                     if is_hist_bl_only and picked_rep is not None:
-                        hdr_c1, hdr_c2, hdr_c3 = st.columns([3.0, 1.5, 0.9])
+                        hdr_c1, hdr_c_re, hdr_c2, hdr_c3 = st.columns([2.4, 1.1, 1.3, 0.8])
                     else:
-                        hdr_c1, hdr_c3 = st.columns([4.2, 1.0])
+                        hdr_c1, hdr_c_re, hdr_c3 = st.columns([3.3, 1.2, 0.9])
                         hdr_c2 = None
                     with hdr_c1:
                         st.info(
                             f"正在查看第 **#{picked_entry.rank}** 名：《{picked_entry.work_title}》"
                             f"（纯爱度：{picked_entry.pure_love_score if picked_entry.pure_love_score is not None else '情报不足'}/100）"
                         )
+                    with hdr_c_re:
+                        is_re_open = rescan_rid == picked_entry.report_id
+                        if st.button(
+                            "🔽 收起换预设" if is_re_open else "🔄 换预设重扫",
+                            use_container_width=True,
+                            key=f"lb_detail_rescan_btn_{picked_entry.report_id}",
+                        ):
+                            st.session_state["rescan_history_report_id"] = None if is_re_open else picked_entry.report_id
+                            st.rerun()
                     if hdr_c2 is not None and picked_rep is not None:
                         with hdr_c2:
                             if st.button(
@@ -690,6 +856,8 @@ with tab_reports:
                         if st.button("⬆️ 收起详情", use_container_width=True, key="lb_close_detail"):
                             st.session_state["selected_history_report_id"] = None
                             st.rerun()
+                    if rescan_rid == picked_entry.report_id:
+                        _render_preset_rescan_panel(picked_entry, key_tag="detail")
                     if picked_rep is not None:
                         render_report_ui(
                             picked_rep,
@@ -701,11 +869,19 @@ with tab_reports:
                 def _render_card_cell(entry_item: object, *, is_podium: bool = False) -> None:
                     e = entry_item  # type: ignore[assignment]
                     is_cur = e.report_id == selected_rid
-                    _st_html(build_leaderboard_card_html(e, is_selected=is_cur, podium=is_podium))
-                    b1, b2 = st.columns([3.4, 1.0])
+                    is_re = e.report_id == rescan_rid
+                    _st_html(
+                        build_leaderboard_card_html(
+                            e,
+                            is_selected=is_cur or is_re,
+                            podium=is_podium,
+                            compact=not is_podium,
+                        )
+                    )
+                    b1, b2, b3 = st.columns([2.2, 1.5, 0.7])
                     with b1:
                         if st.button(
-                            "✅ 已展开体检" if is_cur else "🔍 详情",
+                            "✅ 已展开" if is_cur else "🔍 详情",
                             type="primary" if is_cur else "secondary",
                             use_container_width=True,
                             key=f"lb_view_{e.report_id}",
@@ -713,6 +889,16 @@ with tab_reports:
                             st.session_state["selected_history_report_id"] = None if is_cur else e.report_id
                             st.rerun()
                     with b2:
+                        if st.button(
+                            "🔄 重扫" if not is_podium else "🔄 换预设",
+                            type="primary" if is_re else "secondary",
+                            help="切换排雷预设，支持零成本秒级重裁或重新联网深搜",
+                            use_container_width=True,
+                            key=f"lb_rescan_{e.report_id}",
+                        ):
+                            st.session_state["rescan_history_report_id"] = None if is_re else e.report_id
+                            st.rerun()
+                    with b3:
                         if st.button(
                             "🗑️",
                             help="删除这条历史扫描记录",
@@ -722,6 +908,8 @@ with tab_reports:
                             repo.delete_scan_report(e.report_id)
                             if st.session_state.get("selected_history_report_id") == e.report_id:
                                 st.session_state["selected_history_report_id"] = None
+                            if st.session_state.get("rescan_history_report_id") == e.report_id:
+                                st.session_state["rescan_history_report_id"] = None
                             st.rerun()
 
                 show_podium = lb_sort == "pure_desc" and len(lb_entries) >= 2 and not lb_query.strip()
@@ -729,20 +917,26 @@ with tab_reports:
                 grid_items = lb_entries[3:] if show_podium else lb_entries
 
                 if podium_items:
-                    st.markdown("#### 👑 纯爱殿堂 TOP 3 领奖台")
-                    pod_cols = st.columns(len(podium_items))
-                    for col_p, p_entry in zip(pod_cols, podium_items, strict=False):
+                    _st_html(build_hall_of_fame_header_html(len(podium_items)))
+                    if len(podium_items) == 3:
+                        # 经典错落殿堂领奖台：左 #2 白银殿堂 · 中 #1 黄金王座（最宽最高）· 右 #3 曜铜殿堂
+                        pod_order = [podium_items[1], podium_items[0], podium_items[2]]
+                        pod_cols = st.columns([1.0, 1.18, 1.0])
+                    else:
+                        pod_order = podium_items
+                        pod_cols = st.columns([1.15, 1.0])
+                    for col_p, p_entry in zip(pod_cols, pod_order, strict=False):
                         with col_p:
                             _render_card_cell(p_entry, is_podium=True)
 
                 if grid_items:
                     if podium_items:
-                        st.markdown("#### 🗂️ 全部榜单图鉴墙（点击卡片下方「🔍 详情」直达雷达与星轨图谱）")
+                        st.markdown("##### 📋 其余上榜作品（紧凑速览 · 点击「🔍 详情」直达图谱，或点「🔄 重扫」换预设重裁）")
                     else:
-                        st.caption("👇 点击任意作品卡片下方「🔍 详情」直达六维雷达与星轨人物关系图谱。")
-                    for row_start in range(0, len(grid_items), 3):
-                        chunk_items = grid_items[row_start : row_start + 3]
-                        grid_cols = st.columns(3)
+                        st.caption("👇 点击「🔍 详情」直达雷达与星轨图谱，或点「🔄 重扫」切换规则预设原地重裁。")
+                    for row_start in range(0, len(grid_items), 2):
+                        chunk_items = grid_items[row_start : row_start + 2]
+                        grid_cols = st.columns(2)
                         for col_g, g_entry in zip(grid_cols, chunk_items, strict=False):
                             with col_g:
                                 _render_card_cell(g_entry, is_podium=False)

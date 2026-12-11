@@ -3558,9 +3558,16 @@ def build_leaderboard_row_html(entry: LeaderboardEntry, is_selected: bool = Fals
     )
 
 
-def _build_mini_score_ring_svg(score: int | None, tone: str, size: int = 56) -> str:
-    """生成排行榜卡片右上角的迷你环形纯爱度评分仪 SVG。"""
+def _build_mini_score_ring_svg(
+    score: int | None,
+    tone: str,
+    size: int = 56,
+    *,
+    ring_color_override: str = "",
+) -> str:
+    """生成排行榜卡片的环形纯爱度评分仪 SVG。"""
     accent, soft_bg, _, text_dark = _TONE_COLORS.get(tone, _TONE_COLORS["neutral"])
+    stroke_c = ring_color_override or accent
     r = 21.0
     circ = 2 * math.pi * r
     if score is None:
@@ -3570,16 +3577,44 @@ def _build_mini_score_ring_svg(score: int | None, tone: str, size: int = 56) -> 
         pct = max(0.0, min(100.0, float(score))) / 100.0
         dash_off = circ * (1.0 - pct)
         txt = str(score)
+    font_sz = 17 if size >= 64 else (16 if size >= 48 else 15)
     return (
         f'<svg viewBox="0 0 56 56" width="{size}" height="{size}" style="display:block;flex-shrink:0;" xmlns="http://www.w3.org/2000/svg">'
         f'<circle cx="28" cy="28" r="25" fill="{soft_bg}"/>'
         f'<circle cx="28" cy="28" r="{r:.1f}" fill="none" stroke="#E2E8F0" stroke-width="5.2"/>'
-        f'<circle cx="28" cy="28" r="{r:.1f}" fill="none" stroke="{accent}" stroke-width="5.2" '
+        f'<circle cx="28" cy="28" r="{r:.1f}" fill="none" stroke="{stroke_c}" stroke-width="5.2" '
         f'stroke-linecap="round" stroke-dasharray="{circ:.2f}" stroke-dashoffset="{dash_off:.2f}" '
         f'transform="rotate(-90 28 28)"/>'
-        f'<text x="28" y="33" text-anchor="middle" font-size="16" font-weight="900" fill="{text_dark}" '
+        f'<text x="28" y="33" text-anchor="middle" font-size="{font_sz}" font-weight="900" fill="{text_dark}" '
         f'font-family="Microsoft YaHei, PingFang SC, sans-serif">{txt}</text>'
         "</svg>"
+    )
+
+
+def build_hall_of_fame_header_html(podium_count: int = 3) -> str:
+    """渲染纯爱殿堂 TOP 3 顶部暗金星幕荣耀横幅，强化前三名稀缺含金量与殿堂仪式感。"""
+    top_label = f"TOP {podium_count}" if podium_count < 3 else "TOP 3"
+    return (
+        _SHARED_CSS
+        + '<div class="wm-wrap" style="margin:6px 0 12px 0;">'
+        + '<div style="position:relative;overflow:hidden;border-radius:16px;'
+        + 'background:linear-gradient(135deg,#0F172A 0%,#1E1B4B 52%,#3B2206 100%);'
+        + 'border:1.5px solid rgba(245,158,11,0.55);'
+        + 'box-shadow:0 10px 28px rgba(15,23,42,0.18), inset 0 1px 0 rgba(254,243,199,0.22);'
+        + 'padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">'
+        + '<div style="display:flex;align-items:center;gap:12px;">'
+        + '<div style="width:42px;height:42px;border-radius:12px;'
+        + 'background:linear-gradient(145deg,#FDE68A,#F59E0B);color:#78350F;'
+        + 'display:flex;align-items:center;justify-content:center;font-size:22px;'
+        + 'box-shadow:0 4px 14px rgba(245,158,11,0.45);flex-shrink:0;">🏛️</div>'
+        + "<div>"
+        + f'<div style="font-size:17px;font-weight:900;letter-spacing:0.6px;color:#FEF3C7;">纯爱殿堂 · {top_label} 荣耀金榜</div>'
+        + '<div style="font-size:12px;color:#CBD5E1;margin-top:2px;">历经严苛排雷铁律淬炼仍稳居榜首的高含金量纯爱净土</div>'
+        + "</div></div>"
+        + '<div style="display:flex;align-items:center;gap:8px;">'
+        + '<span style="font-size:11px;font-weight:800;padding:4px 11px;border-radius:999px;'
+        + 'background:rgba(245,158,11,0.18);color:#FDE68A;border:1px solid rgba(251,191,36,0.45);">👑 殿堂席位 · 含金量认证</span>'
+        + "</div></div></div>"
     )
 
 
@@ -3588,42 +3623,15 @@ def build_leaderboard_card_html(
     *,
     is_selected: bool = False,
     podium: bool = False,
+    compact: bool = False,
 ) -> str:
-    """渲染 ACGN 图鉴卡墙风格的排行榜单卡（领奖台大卡 / 3 列紧凑图鉴卡，彻底告别办公表格感）。"""
+    """渲染排行榜单卡：
+    - podium=True：殿堂级 TOP 3 错落荣耀领奖台大卡（金/银/铜专属渐变光晕、王冠绶带与阶梯高度）；
+    - compact=True（或 podium=False）：精巧紧凑横向小卡（高度缩小一半以上，一屏轻松扫览多本作品）。
+    """
     accent, soft_bg, border_c, text_dark = _TONE_COLORS.get(entry.verdict_tone, _TONE_COLORS["neutral"])
     score_val = entry.pure_love_score
     score_bar_w = max(5, score_val) if score_val is not None else 0
-
-    medal_cfg = {
-        1: ("👑", "TOP 1 · 纯爱冠军", "linear-gradient(145deg,#FEF3C7 0%,#FFFDF5 46%,#FFFFFF 100%)", "#F59E0B", "#92400E", "#FEF3C7"),
-        2: ("🥈", "TOP 2 · 纯爱亚军", "linear-gradient(145deg,#E0E7FF 0%,#F8FAFC 48%,#FFFFFF 100%)", "#6366F1", "#3730A3", "#E0E7FF"),
-        3: ("🥉", "TOP 3 · 纯爱季军", "linear-gradient(145deg,#FFEDD5 0%,#FFF7ED 48%,#FFFFFF 100%)", "#EA580C", "#9A3412", "#FFEDD5"),
-    }
-    if podium and entry.rank in medal_cfg:
-        m_ico, m_lbl, bg_css, top_bar, chip_fg, chip_bg = medal_cfg[entry.rank]
-        ring_svg = _build_mini_score_ring_svg(score_val, entry.verdict_tone, size=60)
-        rank_chip = (
-            f'<span style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:900;'
-            f'padding:3px 10px;border-radius:999px;background:{chip_bg};color:{chip_fg};border:1px solid {top_bar};">'
-            f"{m_ico} {m_lbl}</span>"
-        )
-    else:
-        bg_css = f"linear-gradient(180deg,{soft_bg} 0%,#FFFFFF 38%)"
-        top_bar = accent
-        ring_svg = _build_mini_score_ring_svg(score_val, entry.verdict_tone, size=50)
-        rank_ico = {1: "🥇", 2: "🥈", 3: "🥉"}.get(entry.rank, f"#{entry.rank}")
-        rank_chip = (
-            f'<span style="display:inline-flex;align-items:center;font-size:11.5px;font-weight:800;'
-            f'padding:2px 9px;border-radius:999px;background:#F1F5F9;color:#334155;border:1px solid #CBD5E1;">'
-            f"{rank_ico}</span>"
-        )
-
-    sel_css = (
-        "border:2px solid #2563EB;box-shadow:0 6px 18px rgba(37,99,235,0.16);"
-        if is_selected
-        else f"border:1.2px solid {border_c};box-shadow:0 2px 10px rgba(15,23,42,0.05);"
-    )
-
     media_short = {
         "novel": "📖 轻小说",
         "manga": "🖼️ 漫画",
@@ -3637,57 +3645,176 @@ def build_leaderboard_card_html(
     risk_bg = "#ECFDF5" if is_clean else ("#FFFBEB" if entry.s_count == 0 else "#FEF2F2")
     risk_fg = "#065F46" if is_clean else ("#92400E" if entry.s_count == 0 else "#991B1B")
 
+    # ------------------------------------------------------------------
+    # 1. 殿堂级 TOP 3 荣耀领奖台卡（#1 黄金王座最高最闪耀，#2 白银殿堂，#3 古铜殿堂）
+    # ------------------------------------------------------------------
+    if podium and entry.rank in (1, 2, 3):
+        podium_themes = {
+            1: (
+                "👑",
+                "TOP 1 · 纯爱冠军",
+                "✦ 殿堂首席 · 纯爱标杆 ✦",
+                "linear-gradient(155deg,#FEF3C7 0%,#FFFBEB 42%,#FFFFFF 100%)",
+                "linear-gradient(90deg,#B45309 0%,#F59E0B 50%,#D97706 100%)",
+                "#F59E0B",
+                "#78350F",
+                "0 14px 32px rgba(245,158,11,0.22), inset 0 1px 0 rgba(255,255,255,0.92)",
+                0,
+                74,
+                "16.5px",
+            ),
+            2: (
+                "🥈",
+                "TOP 2 · 纯爱亚军",
+                "✧ 白银殿堂 · 荣誉亚席 ✧",
+                "linear-gradient(155deg,#E0E7FF 0%,#F8FAFC 46%,#FFFFFF 100%)",
+                "linear-gradient(90deg,#4338CA 0%,#6366F1 55%,#818CF8 100%)",
+                "#6366F1",
+                "#312E81",
+                "0 10px 24px rgba(99,102,241,0.15), inset 0 1px 0 rgba(255,255,255,0.9)",
+                18,
+                64,
+                "15px",
+            ),
+            3: (
+                "🥉",
+                "TOP 3 · 纯爱季军",
+                "✧ 曜铜殿堂 · 荣光季席 ✧",
+                "linear-gradient(155deg,#FFEDD5 0%,#FFF7ED 46%,#FFFFFF 100%)",
+                "linear-gradient(90deg,#9A3412 0%,#EA580C 55%,#FB923C 100%)",
+                "#EA580C",
+                "#7C2D12",
+                "0 10px 22px rgba(234,88,12,0.14), inset 0 1px 0 rgba(255,255,255,0.9)",
+                28,
+                62,
+                "15px",
+            ),
+        }
+        (
+            m_ico,
+            m_lbl,
+            pedestal_txt,
+            bg_css,
+            ribbon_bg,
+            frame_c,
+            sub_fg,
+            shadow_css,
+            top_offset,
+            ring_sz,
+            title_sz,
+        ) = podium_themes[entry.rank]
+
+        sel_css = (
+            "border:2.2px solid #2563EB;box-shadow:0 0 0 4px rgba(37,99,235,0.16),0 14px 30px rgba(37,99,235,0.18);"
+            if is_selected
+            else f"border:1.8px solid {frame_c};box-shadow:{shadow_css};"
+        )
+        ring_svg = _build_mini_score_ring_svg(
+            score_val,
+            entry.verdict_tone,
+            size=ring_sz,
+            ring_color_override=frame_c if entry.rank == 1 and is_clean else "",
+        )
+        podium_risk_lbl = "✨ 零硬雷纯爱净土" if is_clean else entry.top_risk_label
+
+        return (
+            _SHARED_CSS
+            + f'<div class="wm-wrap" style="margin-top:{top_offset}px;margin-bottom:6px;">'
+            + f'<div style="border-radius:18px;overflow:hidden;background:{bg_css};{sel_css}">'
+            # 顶部殿堂荣耀绶带
+            + f'<div style="background:{ribbon_bg};color:#FFFFFF;padding:7px 14px;display:flex;justify-content:space-between;align-items:center;gap:6px;">'
+            + f'<span style="font-size:12px;font-weight:900;letter-spacing:0.4px;">{m_ico} {m_lbl}</span>'
+            + f'<span style="font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,0.2);color:#FFFFFF;">{media_short}</span>'
+            + "</div>"
+            # 主体内容
+            + '<div style="padding:14px 15px 12px 15px;">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">'
+            + '<div style="min-width:0;flex:1;">'
+            + f'<div style="font-size:{title_sz};font-weight:900;color:#0F172A;line-height:1.35;min-height:44px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="{_esc(entry.work_title)}">《{_esc(entry.work_title)}》</div>'
+            + f'<div style="font-size:11px;color:#64748B;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{_esc(entry.scanned_at[:10])}{author_bit}</div>'
+            + "</div>"
+            + f'<div style="padding:3px;border-radius:999px;background:rgba(255,255,255,0.85);box-shadow:0 3px 10px rgba(15,23,42,0.08);">{ring_svg}</div>'
+            + "</div>"
+            # 结论胶囊 + 进度条
+            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:7px;flex-wrap:wrap;">'
+            + f'<span class="wm-badge {entry.verdict_tone}" style="font-size:11px;padding:2px 9px;">{_esc(short_badge)}</span>'
+            + (f'<span style="font-size:10.5px;font-weight:700;color:{sub_fg};">扫过 {entry.scan_count_for_work} 次</span>' if entry.scan_count_for_work > 1 else "")
+            + "</div>"
+            + f'<div class="wm-bar-track" style="height:7px;margin:0 0 8px 0;"><div class="wm-bar-fill" style="width:{score_bar_w}%;background:{accent};"></div></div>'
+            + f'<div style="font-size:11.5px;font-weight:700;color:{risk_fg};background:{risk_bg};padding:5px 9px;border-radius:9px;margin-bottom:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{_esc(podium_risk_lbl)}">{_esc(podium_risk_lbl)}</div>'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">'
+            + '<div style="display:flex;gap:5px;flex-wrap:wrap;">'
+            + f'<span class="wm-anchor-pill S">S×{entry.s_count}</span>'
+            + f'<span class="wm-anchor-pill A">A×{entry.a_count}</span>'
+            + f'<span class="wm-anchor-pill B">B×{entry.b_count}</span>'
+            + "</div>"
+            + f'<span style="font-size:10px;font-weight:800;color:{sub_fg};letter-spacing:0.3px;">{pedestal_txt}</span>'
+            + "</div>"
+            + "</div></div></div>"
+        )
+
+    # ------------------------------------------------------------------
+    # 2. 精巧紧凑下榜小卡（缩小体积与留白，一屏可快速扫览更多作品）
+    # ------------------------------------------------------------------
+    rank_ico = {1: "🥇", 2: "🥈", 3: "🥉"}.get(entry.rank, f"#{entry.rank}")
+    ring_svg = _build_mini_score_ring_svg(score_val, entry.verdict_tone, size=42)
+    sel_css = (
+        "border:1.8px solid #2563EB;box-shadow:0 4px 12px rgba(37,99,235,0.14);background:#F8FAFF;"
+        if is_selected
+        else f"border:1px solid {border_c};box-shadow:0 1px 4px rgba(15,23,42,0.04);background:#FFFFFF;"
+    )
+    risk_short = _shorten_label(entry.top_risk_label, 18)
+
     return (
         _SHARED_CSS
-        + '<div class="wm-wrap" style="margin-bottom:6px;">'
-        + f'<div style="border-radius:16px;overflow:hidden;background:{bg_css};{sel_css}border-top:4px solid {top_bar};padding:13px 14px 12px 14px;">'
-        # 顶行：名次徽章 + 载体 + 右上角环形纯爱分
-        + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">'
-        + '<div style="display:flex;flex-direction:column;gap:5px;min-width:0;flex:1;">'
-        + f'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">{rank_chip}'
-        + f'<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#FFFFFF;color:#475569;border:1px solid #E2E8F0;">{media_short}</span>'
-        + "</div>"
-        + f'<div style="font-size:15px;font-weight:900;color:#0F172A;line-height:1.35;min-height:40px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="{_esc(entry.work_title)}">《{_esc(entry.work_title)}》</div>'
-        + "</div>"
+        + '<div class="wm-wrap" style="margin-bottom:4px;">'
+        + f'<div style="display:flex;align-items:center;gap:10px;border-radius:12px;{sel_css}border-left:4px solid {accent};padding:8px 11px;">'
+        # 左侧名次 + 迷你环形纯爱分仪
+        + f'<div style="width:30px;text-align:center;font-size:12px;font-weight:900;color:#475569;flex-shrink:0;">{rank_ico}</div>'
         + f"<div>{ring_svg}</div>"
+        # 右侧两行极简信息
+        + '<div style="min-width:0;flex:1;">'
+        + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">'
+        + f'<span style="font-size:13.5px;font-weight:800;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;" title="{_esc(entry.work_title)}">《{_esc(entry.work_title)}》</span>'
+        + f'<span class="wm-badge {entry.verdict_tone}" style="font-size:10px;padding:1px 7px;flex-shrink:0;">{_esc(short_badge)}</span>'
         + "</div>"
-        # 作者 + 定级胶囊
-        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap;">'
-        + f'<span class="wm-badge {entry.verdict_tone}" style="font-size:11px;padding:2px 9px;">{_esc(short_badge)}</span>'
-        + f'<span style="font-size:11px;color:#64748B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:155px;">{_esc(entry.scanned_at[:10])}{author_bit}</span>'
+        + '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">'
+        + '<div style="display:flex;align-items:center;gap:4px;min-width:0;flex:1;overflow:hidden;">'
+        + f'<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:#F1F5F9;color:#475569;flex-shrink:0;">{media_short}</span>'
+        + f'<span class="wm-anchor-pill S" style="font-size:10px;padding:1px 5px;">S×{entry.s_count}</span>'
+        + f'<span class="wm-anchor-pill A" style="font-size:10px;padding:1px 5px;">A×{entry.a_count}</span>'
+        + f'<span style="font-size:10.5px;font-weight:700;color:{risk_fg};background:{risk_bg};padding:1px 6px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{_esc(entry.top_risk_label)}">{_esc(risk_short)}</span>'
         + "</div>"
-        # 纯爱度细条
-        + f'<div class="wm-bar-track" style="height:6px;margin:0 0 8px 0;"><div class="wm-bar-fill" style="width:{score_bar_w}%;background:{accent};"></div></div>'
-        # 主雷区条 + S/A/B 微徽章
-        + f'<div style="font-size:11.5px;font-weight:700;color:{risk_fg};background:{risk_bg};padding:4px 8px;border-radius:8px;margin-bottom:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{_esc(entry.top_risk_label)}">{_esc(entry.top_risk_label)}</div>'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;gap:5px;">'
-        + '<div style="display:flex;gap:5px;flex-wrap:wrap;">'
-        + f'<span class="wm-anchor-pill S">S×{entry.s_count}</span>'
-        + f'<span class="wm-anchor-pill A">A×{entry.a_count}</span>'
-        + f'<span class="wm-anchor-pill B">B×{entry.b_count}</span>'
+        + f'<span style="font-size:10px;color:#94A3B8;flex-shrink:0;">{_esc(entry.scanned_at[:10])}{author_bit}</span>'
         + "</div>"
-        + (f'<span style="font-size:10.5px;color:#64748B;">扫过 {entry.scan_count_for_work} 次</span>' if entry.scan_count_for_work > 1 else "")
         + "</div>"
         + "</div></div>"
     )
 
 
 def render_leaderboard_html_page(entries: list[LeaderboardEntry]) -> str:
-    """导出纯爱度排行榜独立 HTML 预览页（领奖台 + 3 列图鉴卡墙，严格零剧透）。"""
+    """导出纯爱度排行榜独立 HTML 预览页（殿堂级 TOP 3 错落领奖台 + 紧凑双列小卡，严格零剧透）。"""
     summary = build_leaderboard_summary_html(entries)
     podium_entries = entries[:3] if len(entries) >= 2 else []
     rest_entries = entries[3:] if podium_entries else entries
+    if len(podium_entries) == 3:
+        ordered_podium = [podium_entries[1], podium_entries[0], podium_entries[2]]
+        podium_grid_cols = "1fr 1.18fr 1fr"
+    else:
+        ordered_podium = podium_entries
+        podium_grid_cols = "repeat(auto-fit,minmax(280px,1fr))"
     podium_html = (
-        '<div style="font-size:14.5px;font-weight:800;color:#92400E;margin:12px 0 8px 0;">👑 纯爱殿堂 TOP 3 领奖台</div>'
-        + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px;margin-bottom:14px;">'
-        + "".join(build_leaderboard_card_html(e, podium=True) for e in podium_entries)
+        build_hall_of_fame_header_html(len(podium_entries))
+        + f'<div style="display:grid;grid-template-columns:{podium_grid_cols};gap:14px;align-items:end;margin-bottom:18px;">'
+        + "".join(build_leaderboard_card_html(e, podium=True) for e in ordered_podium)
         + "</div>"
         if podium_entries
         else ""
     )
     grid_html = (
-        '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;">'
-        + "".join(build_leaderboard_card_html(e, podium=False) for e in rest_entries)
+        '<div style="font-size:13.5px;font-weight:800;color:#475569;margin:10px 0 8px 0;">📋 其余上榜作品（紧凑速览）</div>'
+        + '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:9px;">'
+        + "".join(build_leaderboard_card_html(e, podium=False, compact=True) for e in rest_entries)
         + "</div>"
         if rest_entries
         else ""
@@ -3700,7 +3827,7 @@ def render_leaderboard_html_page(entries: list[LeaderboardEntry]) -> str:
 <title>历史作品纯爱度排行榜 · Work Minesweeper</title>
 <style>
 body {{ margin:0; padding:24px 16px; background:#F1F5F9; font-family:"Microsoft YaHei","PingFang SC",sans-serif; color:#0F172A; }}
-.page {{ max-width:1100px; margin:0 auto; }}
+.page {{ max-width:1120px; margin:0 auto; }}
 </style>
 </head>
 <body>

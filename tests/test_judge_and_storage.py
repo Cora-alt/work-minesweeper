@@ -1305,6 +1305,78 @@ def test_no_mine_placeholder_and_unilateral_admiration_filtered_on_both_tracks()
     }
 
 
+def test_rescan_report_with_preset_zero_cost_rejudge(tmp_path: Path) -> None:
+    """验证历史榜单「⚡ 换预设零成本重裁」：复用已落盘的原子事实账本与联网证据，0 Token 切换预设重新定级并入库！"""
+    from minesweeper.engine.orchestrator import MinesweeperOrchestrator
+
+    base = load_settings(rules_path=Path("config/presets/strict_harem.yaml"))
+    settings = base.model_copy(
+        update={
+            "db_path": tmp_path / "rescan.db",
+            "reports_dir": tmp_path / "reports",
+        }
+    )
+    orch = MinesweeperOrchestrator(settings)
+
+    # 先在 strict_harem 预设下保存一份包含“兄控妹妹中后期塞男友（bait_pairing）”与“纯配角女配身体暧昧”的账本和报告
+    ledger = CharacterLedger(
+        work_title="换预设测试作品",
+        characters={
+            "男主甲": CharacterRecord(canonical_name="男主甲", role_tier="mc", entity_species_gender="mc"),
+            "兄控妹妹乙": CharacterRecord(canonical_name="兄控妹妹乙", role_tier="side_female", entity_species_gender="female_human"),
+        },
+    )
+    facts = [
+        AtomicFact(
+            female_char="兄控妹妹乙",
+            non_mc_entity="路人男友丙",
+            entity_species_gender="male_human",
+            female_role_hint="side_female",
+            category="bait_pairing",
+            action_or_attitude="前期一直主打兄控卖点的妹妹在后期突然交了男朋友并秀恩爱。",
+            chapter="第88章",
+        ),
+    ]
+    sha = "fake_sha_rescan_001:1:all"
+    orch.repo.save_ledger_checkpoint(
+        work_title="换预设测试作品",
+        content_sha256=sha,
+        last_chunk_index=3,
+        total_chunks=4,
+        ledger=ledger,
+        atomic_facts=facts,
+    )
+    init_rep = orch.judge.judge(
+        work_title="换预设测试作品",
+        media_type="novel",
+        atomic_facts=facts,
+        ledger=ledger,
+    )
+    init_rep.track1_executed = True
+    # strict_harem 未启用 S09_BAIT_BOYFRIEND_OR_END_PAIRING → 仅降级为 A05 口味提示（无 S 级，verdict 为 GREEN）
+    assert init_rep.verdict == "GREEN"
+    assert len(init_rep.s_hits) == 0
+    assert len(init_rep.a_hits) == 1
+    assert init_rep.a_hits[0].rule_id == "A05_LATE_POLARIZATION_RISK"
+    old_id = orch.repo.save_scan_report(init_rep, render_markdown_report(init_rep), sha)
+
+    # 切换到「占有欲纯爱排他」预设执行零成本原地重裁（无需任何 LLM 客户端！）
+    new_rep, new_md, new_id = orch.rescan_report_with_preset(
+        report_id=old_id,
+        preset_path=Path("config/presets/possessive_exclusive.yaml"),
+        preset_label="占有欲纯爱排他",
+        full_web_rescan=False,
+        save_report=False,
+    )
+    assert new_id > old_id
+    assert new_rep.verdict == "RED"
+    assert len(new_rep.s_hits) == 1
+    assert new_rep.s_hits[0].rule_id == "S09_BAIT_BOYFRIEND_OR_END_PAIRING"
+    assert "零成本换预设重裁" in new_rep.scanned_scope_note
+    assert "换预设测试作品" in new_md
+
+
+
 
 
 

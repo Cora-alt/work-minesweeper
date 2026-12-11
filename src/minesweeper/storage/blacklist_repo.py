@@ -423,6 +423,20 @@ class BlacklistRepository:
                 return None
             return AuditReport.model_validate_json(row["report_json"]), str(row["report_markdown"])
 
+    def get_scan_report_meta(self, report_id: int) -> dict[str, Any] | None:
+        """按 ID 读取扫描记录的元数据（含 content_sha256 与 rules_version_hash，供换预设重裁复用）。"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, work_title, author_name, content_sha256, rules_version_hash,
+                       track1_executed, track2_executed, created_at
+                FROM scan_reports
+                WHERE id = ?
+                """,
+                (report_id,),
+            ).fetchone()
+            return dict(row) if row else None
+
     def delete_scan_report(self, report_id: int) -> bool:
         """按 ID 删除指定历史扫描记录。"""
         with self.db.connect() as conn:
@@ -468,6 +482,40 @@ class BlacklistRepository:
             raw_facts = json.loads(row["atomic_facts_json"] or "[]")
             facts = [AtomicFact.model_validate(f) for f in raw_facts]
             return int(row["last_chunk_index"]), ledger, facts
+
+    def load_latest_ledger_for_work(
+        self,
+        work_title: str,
+        content_sha256: str | None = None,
+    ) -> tuple[CharacterLedger, list[AtomicFact], str] | None:
+        """按 content_sha256 或标准化书名查找最近一次已落盘的跨卷账本与原始原子事实，供换预设零成本重裁。"""
+        with self.db.connect() as conn:
+            row = None
+            if content_sha256:
+                row = conn.execute(
+                    "SELECT content_sha256, ledger_json, atomic_facts_json FROM character_ledgers WHERE content_sha256 = ?",
+                    (content_sha256,),
+                ).fetchone()
+            if row is None and work_title.strip():
+                norm_target = normalize_name(work_title)
+                candidates = conn.execute(
+                    """
+                    SELECT work_title, content_sha256, ledger_json, atomic_facts_json
+                    FROM character_ledgers
+                    ORDER BY updated_at DESC
+                    LIMIT 80
+                    """
+                ).fetchall()
+                for cand in candidates:
+                    if normalize_name(str(cand["work_title"] or "")) == norm_target:
+                        row = cand
+                        break
+            if row is None:
+                return None
+            ledger = CharacterLedger.model_validate_json(row["ledger_json"])
+            raw_facts = json.loads(row["atomic_facts_json"] or "[]")
+            facts = [AtomicFact.model_validate(f) for f in raw_facts]
+            return ledger, facts, str(row["content_sha256"] or "")
 
     def save_ledger_checkpoint(
         self,

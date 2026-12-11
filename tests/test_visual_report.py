@@ -377,10 +377,15 @@ def test_history_pure_love_leaderboard_ranking_dedup_and_zero_spoiler(tmp_path: 
     lb_manga = build_history_leaderboard(rows, media_filter="manga")
     assert [e.work_title for e in lb_manga] == ["微毒作品B"]
 
-    # 严格零剧透：排行榜页面绝不泄露角色名，且包含领奖台与环形纯爱分
+    # 严格零剧透：排行榜页面绝不泄露角色名，且包含殿堂级 TOP 3 错落领奖台与紧凑下榜卡片
     html_page = render_leaderboard_html_page(lb)
+    assert "纯爱殿堂" in html_page
     assert "TOP 1 · 纯爱冠军" in html_page
+    assert "殿堂首席" in html_page
+    assert "其余上榜作品" in html_page
     assert "<svg" in html_page
+    # 验证错落领奖台渲染顺序（#2 在左，#1 在中，#3 在右）
+    assert html_page.index("TOP 2 · 纯爱亚军") < html_page.index("TOP 1 · 纯爱冠军") < html_page.index("TOP 3 · 纯爱季军")
     for secret in ("秘密女主甲", "神秘黄毛乙", "纯爱女主丁", "男主小陈"):
         assert secret not in html_page
 
