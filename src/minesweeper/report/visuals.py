@@ -338,6 +338,9 @@ def is_pure_taste_polarization_a05(hit: RuleHit) -> bool:
 
 _NON_ROMANTIC_WATCHLIST_MARKERS: tuple[str, ...] = (
     "非暧昧",
+    "无暧昧",
+    "并无暧昧",
+    "仅为利用",
     "哥哥",
     "兄妹",
     "父亲",
@@ -758,7 +761,7 @@ def _extract_non_mc_links(hits: list[RuleHit], report: AuditReport, char_name: s
                 p_clean
                 and p_clean not in skip
                 and not _is_female_entity(p_clean)
-                and "非暧昧" not in p_clean
+                and not any(mk in p_clean for mk in _NON_ROMANTIC_WATCHLIST_MARKERS)
                 and p_clean not in counts
             ):
                 counts[p_clean] = 1

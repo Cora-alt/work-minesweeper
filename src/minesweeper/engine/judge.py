@@ -884,6 +884,204 @@ def _is_passerby_appearance_chatter(fact: AtomicFact) -> bool:
     return True
 
 
+_NO_MINE_PLACEHOLDER_PATTERNS: tuple[str, ...] = (
+    "本块无此雷点",
+    "本块无雷点",
+    "无此雷点",
+    "无实际雷点",
+    "未发现雷点",
+    "未检出雷点",
+    "未发现此类雷点",
+    "未出现此类情节",
+    "无此类情节",
+    "无相关雷点",
+    "无实际误认网友情节",
+    "无实际越界情节",
+    "本段无雷点",
+    "本章无雷点",
+    "无雷点情节",
+    "无实际事件",
+)
+
+
+def _is_no_mine_placeholder_fact(fact: AtomicFact) -> bool:
+    """过滤 LLM 偶尔输出的“无实际误认网友情节，本块无此雷点”等空占位条目，严禁让其误触发任何警报！"""
+    act = fact.action_or_attitude.strip()
+    out = fact.event_outcome.strip()
+    if not act and not out:
+        return True
+    blob = f"{act} {out}".strip()
+    if any(p in blob for p in _NO_MINE_PLACEHOLDER_PATTERNS):
+        return True
+    if not fact.evidence_quote.strip() and re.fullmatch(
+        r"(?:无实际|并无|没有|未出现|未发现|本块无|本段无|无)[^。！？]{0,24}(?:雷点|情节|越界|事件|内容)[。！!]?",
+        act,
+    ):
+        return True
+    return False
+
+
+# 轻小说常见的“女主好看/可爱，同学或路人单方面感慨爱慕”型无害描写（连 B 级都不算，轨道一/二一律直接放行！）
+_UNILATERAL_ADMIRATION_KW: tuple[str, ...] = (
+    "真可爱",
+    "好可爱",
+    "真好看",
+    "好好看",
+    "好漂亮",
+    "真漂亮",
+    "太美了",
+    "好想和她约会",
+    "想和她约会",
+    "想跟她约会",
+    "想和她交往",
+    "想跟她交往",
+    "公开示好议论",
+    "被其他男生议论",
+    "被男生议论",
+    "同学爱慕",
+    "男生爱慕",
+    "单方面议论",
+    "单方面爱慕",
+    "单方面仰慕",
+    "单方面暗恋",
+    "单方面倾慕",
+    "男生叹息",
+    "男生的叹息",
+    "感叹外貌",
+    "赞美外貌",
+    "夸赞外貌",
+    "夸女主好看",
+    "夸她可爱",
+    "高岭之花",
+    "仰慕者",
+    "追求者众多",
+)
+
+_UNILATERAL_ADMIRATION_CONTEXT_KW: tuple[str, ...] = (
+    "单方面",
+    "未见女主回应",
+    "女主无回应",
+    "无回应",
+    "叹息",
+    "门外听到",
+    "听到男生",
+    "旁人议论",
+    "同学议论",
+    "其他男生议论",
+    "议论想约会",
+    "仰慕",
+    "爱慕",
+    "倾慕",
+    "暗恋",
+    "好想",
+    "真可爱",
+    "好可爱",
+    "真好看",
+    "好漂亮",
+    "夸赞",
+    "赞美",
+    "感叹",
+)
+
+_ADMIRATION_DISQUALIFIER_KW: tuple[str, ...] = (
+    # 下流/色情口嗨（这类保留 B 级观察，不按感慨爱慕静默吞掉）
+    "下流",
+    "言语意淫",
+    "意淫",
+    "色眯眯",
+    "猥琐",
+    "黄腔",
+    "吹口哨",
+    # 身体走光/接触/实质越界
+    "走光",
+    "内裤",
+    "胖次",
+    "露胸",
+    "看胸",
+    "乳沟",
+    "胸部",
+    "裸露",
+    "裸体",
+    "赤裸",
+    "脱衣",
+    "脱裤",
+    "掀裙",
+    "偷窥",
+    "偷拍",
+    "揩油",
+    "摸胸",
+    "揉胸",
+    "摸臀",
+    "触碰",
+    "抚摸",
+    "拥抱",
+    "搂腰",
+    "牵手",
+    "接吻",
+    "亲吻",
+    "强吻",
+    "猥亵",
+    "性行为",
+    "性爱",
+    "性交",
+    "做爱",
+    "开房",
+    "共浴",
+    "侍奉",
+    "绑架",
+    "凌辱",
+    "出轨",
+    "绿帽",
+    "ntr",
+    # 女主双向回应 / 实质纠缠 / 实际约会
+    "女主回应",
+    "欣然答应",
+    "答应约会",
+    "一起约会",
+    "私下约会",
+    "单独约会",
+    "两人约会",
+    "赴约",
+    "二人独处",
+    "留宿",
+    "交换联系方式",
+    "私聊暧昧",
+    "暧昧互动",
+    "互动频繁",
+    "长期互动",
+    "关系暧昧",
+    "接受告白",
+    "投怀送抱",
+    "主动勾引",
+    "刻意调情",
+    "美人计",
+    "色诱",
+    "前男友",
+    "白月光",
+    "已约会",
+    "正在交往",
+)
+
+
+def _is_unilateral_admiration_sigh(text: str) -> bool:
+    """判断描述是否仅为「女主好看/可爱，同学或路人单方面感慨爱慕/想约会」（无下流意淫、无走光接触、女主无回应）→ 连 B 级都不算，直接放行！"""
+    if not text or not text.strip():
+        return False
+    if not any(k in text for k in _UNILATERAL_ADMIRATION_KW):
+        return False
+    if not any(c in text for c in _UNILATERAL_ADMIRATION_CONTEXT_KW):
+        return False
+    # 剥离否定短语（如“未见女主回应或越界 / 无实质肢体接触 / 无暧昧”）后再检查是否存在真实越界/双向回应
+    cleaned = re.sub(
+        r"(?:未见|未发生|没有|并无|无|零)(?:女主)?(?:回应或越界|回应|实质|实际|进一步|任何)?(?:越界|接触|肢体接触|身体接触|互动|回应|暧昧|走光|约会)",
+        "",
+        text,
+    ).lower()
+    if any(dq in cleaned for dq in _ADMIRATION_DISQUALIFIER_KW):
+        return False
+    return True
+
+
 _EMPTY_ENTITY_MARKERS: frozenset[str] = frozenset(
     {"", "无", "未知", "自己", "镜子", "无（男主）", "无(男主)", "none", "null"}
 )
@@ -1297,6 +1495,11 @@ _IRRELEVANT_HARASS_COUNTERED_MARKERS: tuple[str, ...] = (
     "单相思",
     "商业",
     "煽动",
+    "运动竞技",
+    "竞技对抗",
+    "足球PK",
+    "排球对决",
+    "体育比赛",
 )
 
 
@@ -1477,6 +1680,10 @@ class RuleJudge:
         mc_names: set[str] | None = None,
     ) -> RuleHit | None:
         """结合跨卷账本与防误杀/代入男主视角放行规则，对单条轨道一原子事实做确定性定级；纯误报返回 None。"""
+        # 00. 过滤 LLM 偶尔输出的空占位声明（如“无实际误认网友情节，本块无此雷点”）→ 直接放行！
+        if _is_no_mine_placeholder_fact(fact):
+            return None
+
         mc_set = mc_names if mc_names is not None else self._collect_mc_names(ledger)
         target_name = fact.non_mc_entity.strip()
         target_is_empty = target_name.lower() in _EMPTY_ENTITY_MARKERS
@@ -1563,6 +1770,15 @@ class RuleJudge:
 
         # 0C-3. 女主完全无勾引意图、零身体暴露、零肢体接触的日常礼貌举动（如帮同学捡笔递回，仅对方单方面心动）→ 放行不判雷！
         if not is_public_exhibition and _is_harmless_unintentional_courtesy(fact):
+            return None
+
+        # 0C-4. 轻小说常规感慨/同学爱慕型（其他男生/路人仅感叹女主真可爱/好看/想约会，无下流意淫、无走光接触、女主无回应）→ 连 B 级都不算，直接放行！
+        if (
+            not is_public_exhibition
+            and not fact.is_no_penetration_borderline
+            and fact.category in ("visual_body_boundary", "candidate_entanglement", "intimacy_boundary", "harass_countered")
+            and _is_unilateral_admiration_sigh(f"{combined_text_early} {fact.evidence_quote}")
+        ):
             return None
 
         target_is_female = (not target_is_empty) and _is_female_perpetrator_or_partner(
@@ -2194,6 +2410,20 @@ class RuleJudge:
         hits: list[RuleHit] = []
         for f in web_result.findings:
             web_blob = f"{f.spoiler_free_tag} {f.decoded_summary} {f.raw_slang_excerpt}"
+            # 0. 轻小说常见感慨/同学爱慕防误杀：仅路人/同学单方面感叹女主好看可爱、想约会（无下流意淫、无走光接触、女主无回应）→ 连 B 级都不算，直接跳过！
+            if (
+                f.rule_id
+                in (
+                    "A03_CANDIDATE_ENTANGLEMENT",
+                    "A01_PEEPING_GROPING_FANSERVICE",
+                    "A05_LATE_POLARIZATION_RISK",
+                    "B02_REJECTED_OR_COUNTERED_HARASS",
+                    "B03_UNVERIFIED_RUMOR",
+                )
+                and _is_unilateral_admiration_sigh(web_blob)
+            ):
+                continue
+
             # 1. 后宫向预设防误杀：仅批评“男主不专一 / 开后宫 / 多女主非1v1”而不含女主×非男主越界的条目，绝不打 S 级！
             if self.rules.user_profile.allow_mc_harem_intimacy and f.verification_status != "unverified_rumor":
                 if f.rule_id in ("S01_NTR_CHEATING", "S06_MC_SIMP_OR_GIVE_AWAY") and _is_pure_mc_harem_non_monogamy(web_blob):

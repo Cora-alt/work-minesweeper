@@ -226,6 +226,9 @@ class LedgerManager:
 
         non_romantic_markers = (
             "非暧昧",
+            "无暧昧",
+            "并无暧昧",
+            "仅为利用",
             "哥哥",
             "兄妹",
             "父亲",

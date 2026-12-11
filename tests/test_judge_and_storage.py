@@ -24,7 +24,7 @@ from minesweeper.track2_web.decoder import annotate_slang_hints
 
 
 def test_tieba_slang_decoder_hints() -> None:
-    settings = load_settings()
+    settings = load_settings(rules_path=Path("config/presets/strict_harem.yaml"))
     sample = "漫画第四卷体育老师勒🩲、摸🐻、摸辟谷还露内酷，真搞牛，另一部女主是圆角女和神侍女孩，男主🐢"
     hints = annotate_slang_hints(sample, settings.rules)
     joined = "\n".join(hints)
@@ -523,7 +523,7 @@ def test_public_livestream_exhibitionism_caught_as_s02_even_when_entity_empty() 
 
 def test_harem_mc_non_monogamy_not_s_and_heroine_non_mc_sex_always_s() -> None:
     """后宫向预设下男主不专一/开后宫绝不打 S 级；确定为女主但有非男主实质性行为无条件打 S 级！"""
-    settings = load_settings()
+    settings = load_settings(rules_path=Path("config/presets/strict_harem.yaml"))
     assert settings.rules.user_profile.allow_mc_harem_intimacy is True
     judge = RuleJudge(settings.rules, settings.rules_version_hash)
 
@@ -1203,6 +1203,107 @@ def test_passerby_chatter_downgrade_clothed_kiss_safe_and_negated_seduction() ->
         "A01_PEEPING_GROPING_FANSERVICE",
         "A04_MISIDENTIFIED_LEWD_CHAT",
     }
+
+
+def test_no_mine_placeholder_and_unilateral_admiration_filtered_on_both_tracks() -> None:
+    """覆盖纯爱 1v1 预设下两类高频误报：
+    1) LLM 输出空占位（如“无实际误认网友情节，本块无此雷点”）→ 绝不触发 A04 或任何警报；
+    2) 轻小说常见“女主好看/可爱，同学或路人单方面感叹想约会/爱慕”（无下流意淫、无走光接触、女主无回应）→
+       无论来自轨道一正文还是轨道二联网风评，连 B 级都不算，直接过滤放行！
+    3) 对照组：真正的多女主 1v1 冲突提示（A05）与真正的男配单独约会暧昧（A03）仍精准保留；
+       明确含“下流窃窃私语/言语意淫”的网吧口嗨仍保留在 B 级观察。
+    """
+    settings = load_settings(rules_path=Path("config/presets/pure_love_1v1.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+
+    facts = [
+        # 1. 空占位误报 → 应彻底过滤
+        AtomicFact(
+            female_char="夜柳雫",
+            non_mc_entity="无",
+            female_role_hint="core_heroine",
+            category="misidentified_chat",
+            suggested_rule_id="A04_MISIDENTIFIED_LEWD_CHAT",
+            action_or_attitude="无实际误认网友情节，本块无此雷点",
+            chapter="正文开头 Part 2",
+        ),
+        # 2. 轨道一感慨/同学爱慕型（“真可爱啊……好想和她约会啊”，无下流、无接触、女主无回应）→ 连 B 级都不算，直接放行
+        AtomicFact(
+            female_char="夜柳雫",
+            non_mc_entity="同班男生",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="candidate_entanglement",
+            suggested_rule_id="A03_CANDIDATE_ENTANGLEMENT",
+            action_or_attitude="男主在教室门外听到同班男生叹息感叹女主真可爱、好想和她约会，属单方面议论爱慕，未见女主回应或越界。",
+            evidence_quote="『夜柳真可爱啊……好想和她约会啊』那是一个男生的叹息声。",
+            chapter="第1章",
+        ),
+        # 3. 运动竞技对抗（无性意味）误进 harass_countered → 应彻底过滤
+        AtomicFact(
+            female_char="夜柳雫",
+            non_mc_entity="矢村綺丞",
+            entity_species_gender="male_human",
+            female_role_hint="core_heroine",
+            category="harass_countered",
+            action_or_attitude="两人以足球PK、排球对决等运动竞技形式对抗，无任何性意味或身体暧昧。",
+            event_outcome="属竞技对抗，无性越界。",
+            chapter="中学时代",
+        ),
+    ]
+
+    web_res = WebAuditResult(
+        work_title="纯爱1v1感慨型过滤测试",
+        findings=[
+            # 轨道二感慨/同学爱慕型误报 → 连 B 级都不算，直接跳过！
+            WebEvidenceItem(
+                rule_id="A03_CANDIDATE_ENTANGLEMENT",
+                severity="A",
+                spoiler_free_tag="青梅被其他男生议论想约会",
+                decoded_summary="正文片段中，男主在教室门外听到男生叹息『夜柳真可爱啊……好想和她约会啊』，即青梅女主夜柳被其他男性公开示好议论；目前为单方面议论，未见女主回应或越界，但属于女主与男配纠缠的微毒预警。",
+                raw_slang_excerpt="『夜柳真可爱啊……好想和她约会啊』 那是一个男生的叹息声。又是这样吗。",
+                media_scope="轻小说 Web版",
+                source_communities=["轻之国度"],
+                involved_characters=["夜柳", "小野大志"],
+                verification_status="verified",
+            ),
+            # 对照组 1：1v1 预设下的真实多女主风险提示 → 仍应保留 A05
+            WebEvidenceItem(
+                rule_id="A05_LATE_POLARIZATION_RISK",
+                severity="A",
+                spoiler_free_tag="多女主标签与纯爱1v1预期不符",
+                decoded_summary="书库将该作标注为【校园+甜文+多女主】，与 1v1 纯爱排他预设存在结构性冲突。",
+                media_scope="轻小说 Web版",
+                source_communities=["书荒殿"],
+                verification_status="verified",
+            ),
+            # 对照组 2：真正的男配与女主双向约会暧昧 → 绝不误过滤，仍保留 A03
+            WebEvidenceItem(
+                rule_id="A03_CANDIDATE_ENTANGLEMENT",
+                severity="A",
+                spoiler_free_tag="女主与帅哥男配单独约会暧昧",
+                decoded_summary="女主多次欣然答应与帅哥男配单独约会并保持长期暧昧互动。",
+                media_scope="轻小说 Web版",
+                source_communities=["贴吧"],
+                involved_characters=["某女主"],
+                verification_status="verified",
+            ),
+        ],
+    )
+
+    rep = judge.judge(
+        work_title="纯爱1v1感慨型过滤测试",
+        atomic_facts=facts,
+        web_result=web_res,
+    )
+    assert len(rep.s_hits) == 0
+    assert len(rep.b_hits) == 0
+    assert len(rep.a_hits) == 2
+    assert {h.spoiler_free_tag for h in rep.a_hits} == {
+        "多女主标签与纯爱1v1预期不符",
+        "女主与帅哥男配单独约会暧昧",
+    }
+
 
 
 
