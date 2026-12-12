@@ -1266,6 +1266,131 @@ def _is_pure_mc_harem_non_monogamy(text: str, non_mc_entity: str = "") -> bool:
     return any(k in text for k in _MC_HAREM_COMPLAINT_MARKERS)
 
 
+# 占有欲排他预设「男主白月光下放 B 级 + 伴随舔狗/龟男必判 S06」精准区分词表
+_MC_WHITE_MOONLIGHT_KW: tuple[str, ...] = (
+    "男主白月光",
+    "男主的白月光",
+    "男主有白月光",
+    "男主心里有白月光",
+    "男主心中白月光",
+    "男主心中的白月光",
+    "男主暗恋",
+    "男主曾暗恋",
+    "男主曾经喜欢",
+    "男主初恋",
+    "男主的初恋",
+    "男主前女友",
+    "男主的前女友",
+    "主角白月光",
+    "主角的白月光",
+    "主角有白月光",
+    "男主念念不忘的女生",
+    "男主忘不掉前女友",
+    "男主对白月光",
+    "男主追求白月光",
+    "男主喜欢过其他女生",
+    "男主喜欢过的女生",
+    "男主曾喜欢过别的女生",
+)
+
+_HEROINE_EX_GUARD_KW: tuple[str, ...] = (
+    "女主前男友",
+    "女主的前男友",
+    "女主有前男友",
+    "女主白月光",
+    "女主的白月光",
+    "女主有白月光",
+    "女主暗恋",
+    "女主喜欢过其他男",
+    "女主心有所属",
+    "除男主外喜欢",
+    "除男主外心有所属",
+    "拿男主当代餐",
+    "将男主当代餐",
+    "把男主当代餐",
+    "前男友",
+    "第一顺位男配",
+    "女方白月光",
+)
+
+_NEGATED_SIMP_RE = re.compile(
+    r"(?:并无|毫无|绝无|没有|未有|并非|不是|并未|未曾|无任何|未出现|不存在|无|未)(?:男主)?(?:舔狗|跪舔|龟男|窝囊|卑微|伤害|冷落|抛弃|吃回头草|回流)(?:[、与及和或](?:舔狗|跪舔|龟男|窝囊|卑微|伤害|冷落|抛弃|吃回头草|回流))*(?:正宫|现女友|现女主|女主)?(?:行为|倾向|表现|情节)?"
+)
+
+_MC_SIMP_OR_TOXIC_MOONLIGHT_KW: tuple[str, ...] = (
+    "舔狗",
+    "跪舔",
+    "龟男",
+    "龟缩",
+    "窝囊",
+    "卑微",
+    "提款机",
+    "冤大头",
+    "呼来喝去",
+    "当备胎",
+    "沦为备胎",
+    "被白月光当备胎",
+    "被当成备胎",
+    "倒贴白月光",
+    "给白月光花钱",
+    "唯命是从",
+    "百依百顺",
+    "讨好白月光",
+    "冷落正宫",
+    "冷落现女友",
+    "冷落女主",
+    "伤害正宫",
+    "伤害现女友",
+    "抛弃忠诚",
+    "抛弃好女友",
+    "甩了现女友",
+    "为了白月光伤害",
+    "为了白月光抛弃",
+    "为了白月光冷落",
+    "为了白月光放弃",
+    "回流",
+    "吃回头草",
+    "圣母原谅",
+    "送女",
+    "被白月光利用",
+    "被白月光耍",
+    "被白月光戏弄",
+)
+
+
+def _is_mc_own_white_moonlight(text: str, mc_names: set[str] | None = None) -> bool:
+    """判断事实是否描述『男主本人有白月光/初恋/前女友』（严格排除女主前男友/女主白月光，绝不误降女主 S03！）。"""
+    if not text:
+        return False
+    if any(g in text for g in _HEROINE_EX_GUARD_KW):
+        return False
+    if any(k in text for k in _MC_WHITE_MOONLIGHT_KW):
+        return True
+    for mc in mc_names or set():
+        if len(mc) >= 2 and any(
+            pat in text
+            for pat in (
+                f"{mc}的白月光",
+                f"{mc}有白月光",
+                f"{mc}心里有白月光",
+                f"{mc}曾暗恋",
+                f"{mc}暗恋",
+                f"{mc}的初恋",
+                f"{mc}的前女友",
+            )
+        ):
+            return True
+    return False
+
+
+def _has_mc_simp_or_toxic_moonlight(text: str) -> bool:
+    """判断男主白月光是否伴随舔狗、龟男、备胎提款机、伤害冷落正宫或回流吃毒草等影响观感的崩坏行为。"""
+    if not text:
+        return False
+    cleaned = _NEGATED_SIMP_RE.sub("", text)
+    return any(k in cleaned for k in _MC_SIMP_OR_TOXIC_MOONLIGHT_KW)
+
+
 # 纯奇幻/动作战斗伤害或非性意味冲突关键词（无任何性/色情意味时，严禁误判成 S04/S05 凌辱！）
 _COMBAT_INJURY_MARKERS: tuple[str, ...] = (
     "鱼叉",
@@ -1739,6 +1864,49 @@ class RuleJudge:
         public_exhibition_mode = _detect_public_exhibition_mode(fact)
         is_public_exhibition = bool(public_exhibition_mode)
         combined_text_early = f"{fact.action_or_attitude} {fact.event_outcome}".strip()
+
+        # 0A-0. 代入男主视角·男主白月光精准分流（优先于 0A/0C，绝不漏杀男主舔狗，也不误把男主白月光按女主 S03 判死刑）：
+        #   - 若男主因白月光沦为舔狗/龟男/提款机或冷落伤害正宫/吃回头草 → 精准判 S06 男主崩坏！
+        #   - 若仅为男主本人过往白月光且无舔狗龟男行为，且当前预设启用 B04 → 下放 B 级观察（女主白月光仍铁打 S03 不变）！
+        if fact.category in ("ex_or_substitute", "mc_collapse") and _is_mc_own_white_moonlight(
+            combined_text_early, mc_set
+        ):
+            detail_mc = fact.action_or_attitude.strip()
+            if fact.event_outcome.strip() and fact.event_outcome.strip() not in detail_mc:
+                detail_mc = f"{detail_mc} 【最终结果】{fact.event_outcome.strip()}"
+            if _has_mc_simp_or_toxic_moonlight(combined_text_early):
+                rid_mc = "S06_MC_SIMP_OR_GIVE_AWAY"
+                sev_mc, _ = self._lookup_rule_meta(rid_mc, "S")
+                return RuleHit(
+                    rule_id=rid_mc,
+                    severity=sev_mc,
+                    spoiler_free_tag="男主白月光舔狗 / 龟男崩坏",
+                    source_track="track1_text",
+                    chapter_or_ref=fact.chapter,
+                    media_scope="local_text",
+                    female_char=fact.female_char,
+                    non_mc_entity=target_name,
+                    detail_summary=detail_mc,
+                    evidence_quote=fact.evidence_quote,
+                    verification_status="verified",
+                    extra_note="触发男主崩坏红线：男主因白月光伴随舔狗/龟男倒贴、被当备胎提款机或冷落伤害正宫行为，严重影响观感，严判 S06！",
+                )
+            if "B04_MC_WHITE_MOONLIGHT" in self.rules_map:
+                sev_b4, tag_b4 = self._lookup_rule_meta("B04_MC_WHITE_MOONLIGHT", "B")
+                return RuleHit(
+                    rule_id="B04_MC_WHITE_MOONLIGHT",
+                    severity=sev_b4,
+                    spoiler_free_tag=tag_b4,
+                    source_track="track1_text",
+                    chapter_or_ref=fact.chapter,
+                    media_scope="local_text",
+                    female_char=fact.female_char,
+                    non_mc_entity=target_name,
+                    detail_summary=detail_mc,
+                    evidence_quote=fact.evidence_quote,
+                    verification_status="verified",
+                    extra_note="代入男主视角：仅男主本人存在白月光/过往情史且未伴随舔狗、龟男或伤害正宫行为，已按当前预设从 S 级下放至 B 级观察（女主白月光仍铁打 S 级不变）。",
+                )
 
         # 0A. 代入男主视角核心放行：女主与男主本人的私密亲密/擦边/发糖/念旧男主/女配追男主被男主拒绝绝不是雷点或 B02 反杀！
         #     但若属于「上课时/当着全班大伙面公开做爱或露出」或「公开直播露出」，绝不因对象是男主而放行！
@@ -2513,6 +2681,25 @@ class RuleJudge:
                 rid = "B03_UNVERIFIED_RUMOR"
                 sev, tag = self._lookup_rule_meta(rid, "B")
                 note = "孤证传闻，缺乏多源佐证，已自动隔离至 B 级折叠提示。"
+            elif (
+                f.rule_id in ("S03_EX_OR_WHITE_MOONLIGHT", "S06_MC_SIMP_OR_GIVE_AWAY", "A05_LATE_POLARIZATION_RISK")
+                and _is_mc_own_white_moonlight(web_blob)
+            ):
+                # 代入男主视角·男主白月光精准分流：伴随舔狗/龟男严判 S06；无舔狗行为且预设启用 B04 则下放 B 级观察
+                if _has_mc_simp_or_toxic_moonlight(web_blob):
+                    rid = "S06_MC_SIMP_OR_GIVE_AWAY"
+                    sev, default_tag = self._lookup_rule_meta(rid, "S")
+                    tag = f.spoiler_free_tag if (f.spoiler_free_tag and any(k in f.spoiler_free_tag for k in ("舔狗", "龟男", "崩坏"))) else "男主白月光舔狗 / 龟男崩坏"
+                    note = "触发男主崩坏红线：男主因白月光伴随舔狗/龟男倒贴、当提款机或伤害正宫行为，严判 S06！"
+                elif "B04_MC_WHITE_MOONLIGHT" in self.rules_map:
+                    rid = "B04_MC_WHITE_MOONLIGHT"
+                    sev, tag = self._lookup_rule_meta(rid, "B")
+                    note = "代入男主视角：仅男主本人有白月光/过往情史且未伴随舔狗龟男行为，按当前预设从 S 级下放至 B 级观察（女主白月光仍铁打 S 级不变）。"
+                else:
+                    rid = f.rule_id if f.rule_id in self.rules_map else "S03_EX_OR_WHITE_MOONLIGHT"
+                    sev, default_tag = self._lookup_rule_meta(rid, f.severity)
+                    tag = f.spoiler_free_tag or default_tag
+                    note = "近期口碑反转实锤（高权重覆盖早期好评）。" if f.is_recent_reversal else ""
             else:
                 rid = f.rule_id if f.rule_id in self.rules_map else (
                     "S08_OUT_OF_BAND_BACKSTAB" if f.severity == "S" else "A05_LATE_POLARIZATION_RISK"

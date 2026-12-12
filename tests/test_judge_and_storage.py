@@ -1376,6 +1376,105 @@ def test_rescan_report_with_preset_zero_cost_rejudge(tmp_path: Path) -> None:
     assert "换预设测试作品" in new_md
 
 
+def test_possessive_preset_mc_white_moonlight_to_b04_simp_to_s06_and_heroine_stays_s03() -> None:
+    """占有欲绝对排他版白月光精准分流：
+    1) 男主本人有白月光且无舔狗/龟男/伤害正宫行为（轨道一 & 轨道二）→ 下放 B04 观察，不判 S 级；
+    2) 男主因白月光伴随舔狗/龟男/当备胎提款机或冷落伤害正宫（轨道一 & 轨道二）→ 精准严判 S06；
+    3) 女主有前男友/白月光/除男主外心有所属 → 铁打 S03 不变！
+    """
+    settings = load_settings(rules_path=Path("config/presets/possessive_exclusive.yaml"))
+    judge = RuleJudge(settings.rules, settings.rules_version_hash)
+    ledger = CharacterLedger(
+        work_title="白月光精准分流测试",
+        characters={
+            "陆沉": CharacterRecord(canonical_name="陆沉", role_tier="mc", entity_species_gender="mc"),
+            "林晚": CharacterRecord(canonical_name="林晚", role_tier="core_heroine", entity_species_gender="female_human"),
+        },
+    )
+
+    # 1. 男主白月光（无舔狗行为）→ 轨道一与轨道二均下放 B04（GREEN，0 S，0 A，2 B）
+    f_mc_clean = AtomicFact(
+        female_char="白月光学姐",
+        non_mc_entity="无",
+        female_role_hint="side_female",
+        category="ex_or_substitute",
+        suggested_rule_id="S03_EX_OR_WHITE_MOONLIGHT",
+        action_or_attitude="陆沉的初恋曾是高中白月光学姐，但并无舔狗行为，也未冷落或伤害现女友林晚。",
+        chapter="第5章",
+    )
+    web_mc_clean = WebAuditResult(
+        work_title="男主白月光无舔狗",
+        findings=[
+            WebEvidenceItem(
+                rule_id="S03_EX_OR_WHITE_MOONLIGHT",
+                severity="S",
+                spoiler_free_tag="男主有白月光",
+                decoded_summary="男主心里曾有白月光初恋，但并非舔狗，后期与正宫相处干脆利落。",
+                verification_status="verified",
+            )
+        ],
+    )
+    rep_clean = judge.judge(
+        work_title="男主白月光无舔狗",
+        atomic_facts=[f_mc_clean],
+        ledger=ledger,
+        web_result=web_mc_clean,
+    )
+    assert rep_clean.verdict == "GREEN"
+    assert len(rep_clean.s_hits) == 0
+    assert len(rep_clean.a_hits) == 0
+    assert len(rep_clean.b_hits) == 2
+    assert all(b.rule_id == "B04_MC_WHITE_MOONLIGHT" for b in rep_clean.b_hits)
+
+    # 2. 男主白月光 + 伴随舔狗/龟男/冷落正宫 → 轨道一与轨道二均严判 S06（RED）！
+    f_mc_simp = AtomicFact(
+        female_char="白月光学姐",
+        non_mc_entity="男主",
+        entity_species_gender="mc",
+        category="ex_or_substitute",
+        suggested_rule_id="S03_EX_OR_WHITE_MOONLIGHT",
+        action_or_attitude="男主对白月光当舔狗、给白月光花钱当提款机，还为了白月光冷落正宫女主。",
+        chapter="第12章",
+    )
+    web_mc_simp = WebAuditResult(
+        work_title="男主白月光舔狗",
+        findings=[
+            WebEvidenceItem(
+                rule_id="S03_EX_OR_WHITE_MOONLIGHT",
+                severity="S",
+                spoiler_free_tag="男主有白月光",
+                decoded_summary="男主有白月光且沦为超级舔狗，被对方呼来喝去当备胎。",
+                verification_status="verified",
+            )
+        ],
+    )
+    rep_simp = judge.judge(
+        work_title="男主白月光舔狗",
+        atomic_facts=[f_mc_simp],
+        ledger=ledger,
+        web_result=web_mc_simp,
+    )
+    assert rep_simp.verdict == "RED"
+    assert len(rep_simp.s_hits) == 2
+    assert all(h.rule_id == "S06_MC_SIMP_OR_GIVE_AWAY" for h in rep_simp.s_hits)
+
+    # 3. 女主白月光 / 女主前男友 → 绝不受男主规则影响，铁打 S03 不变！
+    f_heroine_ex = AtomicFact(
+        female_char="林晚",
+        non_mc_entity="帅气学长",
+        entity_species_gender="male_human",
+        female_role_hint="core_heroine",
+        category="ex_or_substitute",
+        action_or_attitude="女主有前男友且心里一直留着白月光学长，前期拿男主当代餐。",
+        chapter="第20章",
+    )
+    rep_heroine = judge.judge(work_title="女主白月光仍S03", atomic_facts=[f_heroine_ex], ledger=ledger)
+    assert rep_heroine.verdict == "RED"
+    assert len(rep_heroine.s_hits) == 1
+    assert rep_heroine.s_hits[0].rule_id == "S03_EX_OR_WHITE_MOONLIGHT"
+
+
+
 
 
 

@@ -68,7 +68,7 @@
 - **4 套内置口味预设（软件内可可视化魔改）**：
   | 预设文件 | 定位 | 核心特点 |
   | :--- | :--- | :--- |
-  | [possessive_exclusive.yaml](config/presets/possessive_exclusive.yaml) | 👑 **占有欲绝对排他版** | 女主处女洁癖、零前任白月光/心有所属、抓兄控卖点塞男友与结局硬塞配平（`S09`）、抓“风能进男主不能进”式对非男主偏爱（`S10`）、含主要女配身体暧昧与古早走光零豁免；对男主宽容别太龟即可 |
+  | [possessive_exclusive.yaml](config/presets/possessive_exclusive.yaml) | 👑 **占有欲绝对排他版** | 严苛女主感情与身体排他（拒前任/白月光/兄控塞男友/结局配平/极端双标偏爱与女配身体暧昧）；代入男主视角，男主白月光无舔狗行为下放 B 级观察，若伴随舔狗/龟男崩坏仍严判 S 级 |
   | [strict_harem.yaml](config/presets/strict_harem.yaml) | 🔥 **纯爱后宫严苛版** | 允许男主开后宫，但后宫全员对男主必须绝对排他，零容忍非男主越界、擦边与作者场外背刺 |
   | [pure_love_1v1.yaml](config/presets/pure_love_1v1.yaml) | 💎 **纯爱 1v1 洁癖版** | 单女主双向唯一 1v1 纯爱，不接受开后宫、党争与任何暧昧越界 |
   | [light_anti_ntr.yaml](config/presets/light_anti_ntr.yaml) | 🛡️ **轻度避 NTR 版** | 只拦截实质出轨/绿帽/凌辱/男主送女等核心核爆雷，放宽早期轻度走光与日常傲娇 |

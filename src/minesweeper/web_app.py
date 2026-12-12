@@ -70,6 +70,14 @@ settings = load_settings()
 db = DatabaseManager(settings.db_path, settings.schema_path)
 repo = BlacklistRepository(db)
 
+# 统一精简的预设模板展示名称（规则明细请点下方预览展开，保持界面与开源仓库观感清爽）
+_PRESET_DISPLAY_LABELS: dict[str, str] = {
+    "possessive_exclusive": "👑 占有欲绝对排他版",
+    "strict_harem": "🔥 纯爱后宫严苛版",
+    "pure_love_1v1": "💎 纯爱 1v1 洁癖版",
+    "light_anti_ntr": "🛡️ 轻度避 NTR 版",
+}
+
 
 def _st_html(html_content: str) -> None:
     """安全渲染含 SVG 矢量图的 HTML（转为 Base64 data:image/svg+xml，避免被 Streamlit DOMPurify 过滤）。"""
@@ -698,15 +706,12 @@ with tab_reports:
                     rescan_rid = None
                     st.session_state["rescan_history_report_id"] = None
 
-                # 预设友好中文名映射（用于「换预设重扫」工作台）
+                # 预设展示名称（与「排雷规则预设」页完全统一，简洁清爽）
                 preset_map = list_rule_presets()
-                preset_labels = {
-                    "possessive_exclusive": "🔥 占有欲纯爱排他（强抓非处/走光/双标/兄控配平）",
-                    "pure_love_1v1": "💎 纯爱 1v1 洁癖（男女主双向唯一·禁后宫）",
-                    "strict_harem": "🛡️ 严苛排他后宫（男主可开后宫·女主全员排他）",
-                    "light_anti_ntr": "🌿 轻度防 NTR（仅抓出轨/绿帽核心红线）",
-                }
-                preset_keys = list(preset_map.keys())
+                preferred_order = ["possessive_exclusive", "strict_harem", "pure_love_1v1", "light_anti_ntr"]
+                preset_keys = [k for k in preferred_order if k in preset_map] + [
+                    k for k in preset_map.keys() if k not in preferred_order
+                ]
 
                 def _render_preset_rescan_panel(target_entry: object, key_tag: str) -> None:
                     te = target_entry  # type: ignore[assignment]
@@ -736,11 +741,11 @@ with tab_reports:
                             chosen_preset_key = st.selectbox(
                                 "选择目标排雷预设",
                                 preset_keys,
-                                format_func=lambda k: preset_labels.get(k, f"⚙️ {k}"),
+                                format_func=lambda k: _PRESET_DISPLAY_LABELS.get(k, f"⚙️ {k}"),
                                 key=f"rp_sel_{key_tag}_{te.report_id}",
                             )
                         chosen_preset_path = preset_map[chosen_preset_key]
-                        chosen_preset_lbl = preset_labels.get(chosen_preset_key, chosen_preset_key)
+                        chosen_preset_lbl = _PRESET_DISPLAY_LABELS.get(chosen_preset_key, chosen_preset_key)
 
                         with btn_fast_col:
                             if st.button(
@@ -1101,12 +1106,6 @@ with tab_blacklist:
 with tab_rules:
     st.markdown("### ⚙️ 个人口味预设模板一键切换")
     presets_map = list_rule_presets()
-    preset_labels = {
-        "possessive_exclusive": "👑 占有欲绝对排他版（处女洁癖 · 拒前任/白月光/兄控塞男友/结局配平/女配暧昧/风能进男主不能进，男主别太龟即可）",
-        "strict_harem": "🔥 纯爱后宫爽文严苛版（接受排他后宫、代入男主视角、零擦边豁免）",
-        "pure_love_1v1": "💎 纯爱 1v1 洁癖版（严控双向唯一，拒绝后宫与党争）",
-        "light_anti_ntr": "🛡️ 轻度避 NTR 版（严打实质绿帽/送女/场外背刺，放宽老番搞笑福利）",
-    }
     if presets_map:
         preferred_order = ["possessive_exclusive", "strict_harem", "pure_love_1v1", "light_anti_ntr"]
         p_keys = [k for k in preferred_order if k in presets_map] + [
@@ -1115,7 +1114,7 @@ with tab_rules:
         chosen_preset = st.selectbox(
             "选择一套排雷口味预设模板",
             p_keys,
-            format_func=lambda k: preset_labels.get(k, k),
+            format_func=lambda k: _PRESET_DISPLAY_LABELS.get(k, k),
         )
         # 直观展示选中预设的核心红线摘要，无需啃 YAML 就能一眼看懂
         try:
@@ -1132,7 +1131,7 @@ with tab_rules:
                     st.markdown("**核心口味原则：**")
                     for lk in preview_cfg.user_profile.likes:
                         st.markdown(f"- {lk}")
-                c_rs, c_ra = st.columns(2)
+                c_rs, c_ra, c_rb = st.columns([1.2, 1.0, 1.0])
                 with c_rs:
                     st.markdown("**🔴 S 级一票否决红线**")
                     for r in preview_cfg.severity_rules.S_CRITICAL_KILL.rules:
@@ -1140,6 +1139,10 @@ with tab_rules:
                 with c_ra:
                     st.markdown("**🟡 A 级微毒 / 福利预警**")
                     for r in preview_cfg.severity_rules.A_MICRO_TOXIN_WARN.rules:
+                        st.markdown(f"- `{r.id}` **{r.spoiler_free_tag}**")
+                with c_rb:
+                    st.markdown("**🔵 B 级隔离观察**")
+                    for r in preview_cfg.severity_rules.B_ISOLATED_NOTE.rules:
                         st.markdown(f"- `{r.id}` **{r.spoiler_free_tag}**")
         except Exception:
             pass
