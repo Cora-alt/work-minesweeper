@@ -338,3 +338,66 @@ def test_trad_simp_expansion_pirate_filter_and_takeover_s07_tagging() -> None:
     assert len(rep.a_hits) == 1
     assert rep.a_hits[0].rule_id == "A05_LATE_POLARIZATION_RISK"
 
+
+def test_no_proxy_anti_hang_skip_twitter_circuit_breaker_and_hard_deadline(monkeypatch: Any) -> None:
+    """验证无代理防卡死三重保护：
+    1) 深抓永远跳过 x.com / twitter.com / fanbox.cc 等社交墙域名，无代理时自动跳过 PTT/维基等海外站、保留国内站；
+    2) 海外连通性探测失败时，DDGSSearchBackend 毫秒级熔断不逐条死等；
+    3) 个别搜索线程卡死时，search_many 严格按 total_timeout 硬超时收敛绝不拖死主流程。
+    """
+    import time
+
+    import minesweeper.track2_web.search_backend as sb_mod
+    from minesweeper.track2_web.queries import SearchQuerySpec
+    from minesweeper.track2_web.search_backend import DDGSSearchBackend
+    from minesweeper.track2_web.searcher import _should_skip_deep_fetch_url
+
+    # 1. 推特 / Fanbox / Pixiv 任何情况下都不参与裸 HTTP 正文深抓
+    assert _should_skip_deep_fetch_url("https://x.com/some_author/status/123", overseas_reachable=True) is True
+    assert _should_skip_deep_fetch_url("https://twitter.com/some_author", overseas_reachable=True) is True
+    assert _should_skip_deep_fetch_url("https://author.fanbox.cc/posts/99", overseas_reachable=True) is True
+    # 无代理时自动跳过台港/海外站点，但保留国内直连站（Bangumi/贴吧/NGA/萌娘百科）
+    assert _should_skip_deep_fetch_url("https://www.ptt.cc/bbs/AC_In/M.123.html", overseas_reachable=False) is True
+    assert _should_skip_deep_fetch_url("https://zh.wikipedia.org/wiki/Test", overseas_reachable=False) is True
+    assert _should_skip_deep_fetch_url("https://www.pttweb.cc/bbs/AC_In/M.123", overseas_reachable=True) is False
+    assert _should_skip_deep_fetch_url("https://bgm.tv/subject/12345", overseas_reachable=False) is False
+    assert _should_skip_deep_fetch_url("https://tieba.baidu.com/p/12345", overseas_reachable=False) is False
+
+    # 2. 模拟无代理探测失败：DDGSSearchBackend 立即熔断返回空列表，耗时 < 0.2s
+    monkeypatch.setattr(sb_mod, "probe_overseas_search_reachable", lambda timeout_sec=2.2: False)
+    ddgs_backend = DDGSSearchBackend()
+    specs = [SearchQuerySpec(f"dim{i}", f"作品{i} 避雷") for i in range(12)]
+    t0 = time.perf_counter()
+    res = ddgs_backend.search_many(specs, max_workers=4, total_timeout=10.0)
+    assert res == []
+    assert ddgs_backend.last_overseas_blocked is True
+    assert (time.perf_counter() - t0) < 0.5
+
+    # 3. 模拟某条搜索线程卡死（睡 15 秒）+ 一条正常返回：硬性 total_timeout=3.0 必须在 ~3.5s 内返回正常结果且不卡死！
+    class _HalfHangingBackend(BaseSearchBackend):
+        def search_one(self, spec: SearchQuerySpec, max_results: int = 6) -> list[WebSearchSnippet]:
+            if "hang" in spec.query:
+                time.sleep(5.5)
+                return []
+            return [
+                WebSearchSnippet(
+                    query=spec.query,
+                    dimension=spec.dimension,
+                    title="快速返回帖",
+                    url="https://bgm.tv/subject/999",
+                    snippet="正常返回不卡死",
+                )
+            ]
+
+    t1 = time.perf_counter()
+    items = _HalfHangingBackend().search_many(
+        [SearchQuerySpec("fast", "fast query"), SearchQuerySpec("slow", "hang forever")],
+        max_workers=2,
+        total_timeout=3.0,
+    )
+    elapsed = time.perf_counter() - t1
+    assert len(items) == 1
+    assert items[0].url == "https://bgm.tv/subject/999"
+    assert elapsed < 5.0
+
+

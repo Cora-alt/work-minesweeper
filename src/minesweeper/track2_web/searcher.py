@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urlparse
 
 import httpx
@@ -31,6 +32,9 @@ from minesweeper.track2_web.search_backend import (
     DDGSSearchBackend,
     TavilySearchBackend,
     create_search_backend,
+    probe_overseas_search_reachable,
+    reset_overseas_probe_cache,
+    search_bangumi_public_api,
 )
 
 logger = logging.getLogger(__name__)
@@ -155,22 +159,63 @@ def _rank_snippets(
 
 
 _DEEP_FETCH_PREFERRED_DOMAINS: tuple[str, ...] = (
-    "pttweb.cc",
-    "ptt.cc",
-    "game.udn.com",
-    "moegirl.org.cn",
     "bgm.tv",
     "bangumi.tv",
-    "home.gamer.com.tw",
-    "forum.gamer.com.tw",
+    "moegirl.org.cn",
     "baike.baidu.com",
-    "zh.wikipedia.org",
     "bilibili.com",
     "bbs.nga.cn",
     "tieba.baidu.com",
     "zhihu.com",
     "douban.com",
+    "pttweb.cc",
+    "ptt.cc",
+    "game.udn.com",
+    "home.gamer.com.tw",
+    "forum.gamer.com.tw",
+    "zh.wikipedia.org",
 )
+
+# 任何网络环境下都绝不发起直连正文深抓的站点（纯 JS 社交墙 / 需登录 / 极易在国内直连时卡死）
+# 注：搜索引擎返回的推特/Fanbox 摘要仍照常送入 LLM 核验作者场外背刺，只是绝不对 x.com/twitter.com 发裸 HTTP 抓取！
+_DEEP_FETCH_ALWAYS_SKIP_DOMAINS: tuple[str, ...] = (
+    "x.com",
+    "twitter.com",
+    "t.co",
+    "fanbox.cc",
+    "pixiv.net",
+    "facebook.com",
+    "fb.com",
+    "instagram.com",
+    "youtube.com",
+    "youtu.be",
+    "tiktok.com",
+    "reddit.com",
+)
+
+# 无代理国内直连时容易 TCP 黑洞卡死的海外/台港域名（仅在海外连通时才参与深抓）
+_DEEP_FETCH_OVERSEAS_ONLY_DOMAINS: tuple[str, ...] = (
+    "ptt.cc",
+    "pttweb.cc",
+    "dcard.tw",
+    "game.udn.com",
+    "gamer.com.tw",
+    "wikipedia.org",
+    "myanimelist.net",
+)
+
+
+def _should_skip_deep_fetch_url(url: str, *, overseas_reachable: bool = True) -> bool:
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return True
+    host = urlparse(u).netloc.lower()
+    if any(dom in host for dom in _DEEP_FETCH_ALWAYS_SKIP_DOMAINS):
+        return True
+    if not overseas_reachable and any(dom in host for dom in _DEEP_FETCH_OVERSEAS_ONLY_DOMAINS):
+        return True
+    return False
+
 
 _ANTIBOT_BLOCK_MARKERS: tuple[str, ...] = (
     "just a moment",
@@ -185,10 +230,10 @@ _ANTIBOT_BLOCK_MARKERS: tuple[str, ...] = (
 )
 
 
-def _fetch_one_page_text(url: str, max_chars: int = 1600) -> str:
-    """礼貌抓取单个高信噪比公开评论/百科页面正文（遇反爬/验证/超时立即放弃，绝不绕过任何访问控制）。"""
+def _fetch_one_page_text(url: str, max_chars: int = 1600, *, overseas_reachable: bool = True) -> str:
+    """礼貌抓取单个高信噪比公开评论/百科页面正文（自动跳过推特等易卡死站点，遇超时/验证立即放弃）。"""
     u = (url or "").strip()
-    if not u.startswith(("http://", "https://")):
+    if _should_skip_deep_fetch_url(u, overseas_reachable=overseas_reachable):
         return ""
     path_l = urlparse(u).path.lower()
     if path_l.endswith((".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".zip")):
@@ -203,7 +248,8 @@ def _fetch_one_page_text(url: str, max_chars: int = 1600) -> str:
     }
     cookies = {"over18": "1"} if "ptt.cc" in urlparse(u).netloc.lower() else None
     try:
-        with httpx.Client(timeout=6.0, follow_redirects=True, headers=headers, cookies=cookies) as client:
+        page_timeout = httpx.Timeout(4.0, connect=2.0)
+        with httpx.Client(timeout=page_timeout, follow_redirects=True, headers=headers, cookies=cookies) as client:
             resp = client.get(u)
             if resp.status_code != 200:
                 return ""
@@ -239,14 +285,22 @@ def _fetch_deep_page_excerpts(
     ranked_snippets: list[WebSearchSnippet],
     max_pages: int = 5,
     max_chars_per_page: int = 1600,
+    *,
+    overseas_reachable: bool = True,
+    total_timeout: float = 8.5,
 ) -> list[tuple[WebSearchSnippet, str]]:
-    """并发抓取排名前列的高信噪比公开评论/百科/论坛正文，大幅超越 150 字搜索引擎摘要的深度限制。"""
+    """并发抓取排名前列的高信噪比公开评论/百科/论坛正文，带硬性总超时上限防止个别外网站点拖死。"""
     candidates: list[WebSearchSnippet] = []
     seen_urls: set[str] = set()
-    # 第一优先：已知高可读性 ACGN 讨论站与百科
+    # 第一优先：已知高可读性 ACGN 讨论站与百科（跳过推特/社交墙及无代理不可达海外域）
     for s in ranked_snippets:
         u = s.url.strip()
-        if not u or u in seen_urls or is_low_value_pirate_or_broken_url(u, s.title):
+        if (
+            not u
+            or u in seen_urls
+            or is_low_value_pirate_or_broken_url(u, s.title)
+            or _should_skip_deep_fetch_url(u, overseas_reachable=overseas_reachable)
+        ):
             continue
         host = urlparse(u).netloc.lower()
         if any(dom in host for dom in _DEEP_FETCH_PREFERRED_DOMAINS):
@@ -258,7 +312,12 @@ def _fetch_deep_page_excerpts(
     if len(candidates) < max_pages:
         for s in ranked_snippets:
             u = s.url.strip()
-            if not u or u in seen_urls or is_low_value_pirate_or_broken_url(u, s.title):
+            if (
+                not u
+                or u in seen_urls
+                or is_low_value_pirate_or_broken_url(u, s.title)
+                or _should_skip_deep_fetch_url(u, overseas_reachable=overseas_reachable)
+            ):
                 continue
             seen_urls.add(u)
             candidates.append(s)
@@ -269,16 +328,36 @@ def _fetch_deep_page_excerpts(
         return []
 
     fetched: list[tuple[WebSearchSnippet, str]] = []
-    with ThreadPoolExecutor(max_workers=min(5, len(candidates))) as pool:
-        futs = {pool.submit(_fetch_one_page_text, s.url, max_chars_per_page): s for s in candidates}
-        for fut in as_completed(futs):
-            s = futs[fut]
-            try:
-                body = fut.result()
-            except Exception:
-                continue
-            if body:
-                fetched.append((s, body))
+    pool = ThreadPoolExecutor(max_workers=min(5, len(candidates)))
+    try:
+        futs = {
+            pool.submit(
+                _fetch_one_page_text,
+                s.url,
+                max_chars_per_page,
+                overseas_reachable=overseas_reachable,
+            ): s
+            for s in candidates
+        }
+        deadline = time.monotonic() + max(2.0, total_timeout)
+        pending = set(futs.keys())
+        while pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.debug("深抓原帖达到总耗时上限 %.1fs，提前收敛已抓取 %d 篇", total_timeout, len(fetched))
+                break
+            done, pending = wait(pending, timeout=min(remaining, 1.0), return_when=FIRST_COMPLETED)
+            for fut in done:
+                s = futs[fut]
+                try:
+                    body = fut.result()
+                except Exception:
+                    continue
+                if body:
+                    fetched.append((s, body))
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+
     # 保持原排名顺序，最多取 max_pages 篇
     rank_idx = {s.url: i for i, s in enumerate(candidates)}
     fetched.sort(key=lambda pair: rank_idx.get(pair[0].url, 999))
@@ -467,16 +546,44 @@ class Track2WebAuditor:
             return result
 
         # 默认路径（DeepSeek / OpenAI 兼容 + 免费 DDGS / 可选 Tavily·Bocha）
+        if isinstance(self.search_backend, DDGSSearchBackend):
+            reset_overseas_probe_cache()
         workers = 4 if deep_mode else 2
         if on_status:
             on_status(
                 f"轨道二第一轮：并发检索 {len(specs)} 组「{media_label}」风评关键词（《{work_title}》"
                 f"{f' · {author_name}' if author_name else ''}）..."
             )
-        snippets = self.search_backend.search_many(specs, max_results_per_query=6, max_workers=workers)
+        snippets = self.search_backend.search_many(
+            specs,
+            max_results_per_query=6,
+            max_workers=workers,
+            total_timeout=20.0,
+        )
 
-        # 双轮深度补搜：deep_mode 下当首轮有效高质量社区帖不足 8 条或总摘要不足 20 条时自动触发二轮深挖
-        if deep_mode:
+        overseas_blocked = isinstance(self.search_backend, DDGSSearchBackend) and self.search_backend.last_overseas_blocked
+
+        # 国内直连兜底与官方资料补全：
+        # 若无代理导致 DDGS 海外引擎熔断，立即改走国内直连 Bangumi 公开 API，绝不卡死在推特/Yahoo/DuckDuckGo！
+        if overseas_blocked:
+            if on_status:
+                on_status(
+                    "⚠️ 当前无代理直连无法访问海外免费搜索引擎（DuckDuckGo/Yahoo/推特），已自动熔断防卡死；"
+                    "正改用国内直连 Bangumi 公开接口补全资料（提示：开启代理或在「🔑 API 与软件设置」切换国内「博查 Bocha」搜索 API 可解锁完整贴吧/NGA 深搜）..."
+                )
+            if self.enable_page_fetch:
+                bgm_items = search_bangumi_public_api(work_title, author_name=author_name, media_type=mt, max_results=4)
+                snippets.extend(bgm_items)
+        elif self.enable_page_fetch and len(snippets) < 12:
+            bgm_items = search_bangumi_public_api(work_title, author_name=author_name, media_type=mt, max_results=3)
+            seen_u0 = {s.url.strip() for s in snippets if s.url.strip()}
+            for bi in bgm_items:
+                if bi.url not in seen_u0:
+                    snippets.append(bi)
+                    seen_u0.add(bi.url)
+
+        # 双轮深度补搜：仅在海外搜索未熔断且 deep_mode 下首轮高质量社区帖偏少时触发
+        if deep_mode and not overseas_blocked:
             clean_first = [s for s in snippets if not is_low_value_pirate_or_broken_url(s.url, s.title)]
             high_comm_count = sum(1 for s in clean_first if community_priority_score(s.url) >= 7)
             if len(clean_first) < 20 or high_comm_count < 8:
@@ -495,7 +602,10 @@ class Track2WebAuditor:
                             f"自动追加 {len(extra_specs)} 组深挖词（前期黑历史/风格转型/人物长评）..."
                         )
                     more_snippets = self.search_backend.search_many(
-                        extra_specs, max_results_per_query=6, max_workers=workers
+                        extra_specs,
+                        max_results_per_query=6,
+                        max_workers=workers,
+                        total_timeout=14.0,
                     )
                     seen_urls = {s.url.strip() for s in snippets if s.url.strip()}
                     for item in more_snippets:
@@ -510,12 +620,21 @@ class Track2WebAuditor:
         ranked_snippets = _rank_snippets(snippets, work_title=work_title, author_name=author_name)
         max_prompt_snippets = 45 if deep_mode else 28
 
-        # 第三阶深度抓取：并发读取排名前 5 篇高信噪比公开论坛长评/百科正文（突破搜索引擎 150 字摘要上限）
+        # 第三阶深度抓取：并发读取排名前 5 篇高信噪比公开论坛长评/百科正文（自动跳过推特与无代理不可达站点，硬限 8.5s）
         deep_pages: list[tuple[WebSearchSnippet, str]] = []
         if deep_mode and self.enable_page_fetch and ranked_snippets:
+            overseas_ok = (not overseas_blocked) and (
+                isinstance(self.search_backend, DDGSSearchBackend) or probe_overseas_search_reachable(timeout_sec=1.5)
+            )
             if on_status:
-                on_status("轨道二深读：正在并发抓取前 5 篇高信噪比社区长评与百科正文...")
-            deep_pages = _fetch_deep_page_excerpts(ranked_snippets, max_pages=5, max_chars_per_page=1600)
+                on_status("轨道二深读：正在并发抓取高信噪比社区长评与百科正文（已自动跳过推特等易卡死外网）...")
+            deep_pages = _fetch_deep_page_excerpts(
+                ranked_snippets,
+                max_pages=5,
+                max_chars_per_page=1600,
+                overseas_reachable=overseas_ok,
+                total_timeout=8.5,
+            )
 
         if on_status:
             on_status(
